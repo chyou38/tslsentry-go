@@ -3993,11 +3993,13 @@ function lvUrl(u, full, qOverride) {
   /* 先要 20 秒快速短档秒开 (与主播放器一致), 播到点再换完整档; full=true 取完整档 */
   return u + sep + 'q=' + q + (full ? '' : '&preview=' + PREV_SEC) + '&live=1';
 }
-/* 多路全景: 6/4 路同时拉 1080p/原画会把上行打满, 实测四路全黑。
-   全景统一压到 480p (单路仍按用户选择), 先保证每一路都能出画面。 */
+/* 多路全景画质: 选项与哨兵总览一致全档可选, 但原生多路高挡会把上行/转码队列顶死
+   (实测左前翼/左B柱永远排不到转码), 播放统一保护到 480p 并提示; 单路仍按用户所选档。
+   服务端合成单流只支持 360p/480p, 超档落 480p (与总览合成格一致)。 */
 function lvGridQ() {
   const q = liveQv();
-  if (q === 'orig' || q === '1080p' || q === '720p') return '480p';
+  if (lvCompActive() && q !== '360p' && q !== '480p') return '480p';
+  if ((liveCam === '__all' || liveCam === '__quad') && (q === 'orig' || q === '1080p' || q === '720p')) return '480p';
   return q;
 }
 /* 实时浏览快速起播后换完整档: 播过预缓冲秒数就把 src 换成完整档并接回当前位置, 只换一次 */
@@ -4150,15 +4152,28 @@ document.addEventListener('webkitfullscreenchange', lvFsChange);
   if (bar) { bar.addEventListener('pointerdown', lvFsShowBar); bar.addEventListener('input', lvFsShowBar); }
   setInterval(() => { if (p && p.classList.contains('lvfs')) lvSyncBar(); }, 400);
 })();
-const LIVE_Q_ORDER = ['360p', '480p', '720p', 'orig'];
+const LIVE_Q_ORDER = ['360p', '480p', '720p', '1080p', 'orig'];
 function lvQText(q) { return q === 'orig' ? '原画' : q; }
 function lvQSync() {
   const b = document.getElementById('lv-q');
   if (b) b.textContent = lvQText(liveQv());
 }
+/* 当前实时浏览是否走服务端合成 (与 renderLive 的判定一致):
+   合成流只支持 360p/480p, 与哨兵总览合成格同口径 */
+function lvCompActive() {
+  if (!liveEv || liveCompFallback || liveForceNative) return false;
+  if (liveCam !== '__all' && liveCam !== '__quad') return false;
+  const vids = camSort(liveEv.videos || []);
+  const n = liveCam === '__quad'
+    ? ['front', 'left_repeater', 'back', 'right_repeater'].filter(c => vids.some(v => v.cam === c)).length
+    : vids.length;
+  return n >= 2;
+}
 function lvCycleQ() {
-  const ix = LIVE_Q_ORDER.indexOf(liveQv());
-  setLiveQ(LIVE_Q_ORDER[(ix + 1) % LIVE_Q_ORDER.length]);
+  /* 档位与哨兵总览一致: 合成 360p/480p; 单路/原生多路 360p→480p→720p→1080p→原画 */
+  const list = lvCompActive() ? ['360p', '480p'] : LIVE_Q_ORDER;
+  const i = list.indexOf(liveQv());
+  setLiveQ(list[(i < 0 ? 0 : i + 1) % list.length]);
 }
 function setLiveQ(v) {
   liveQ = v;
@@ -4242,6 +4257,13 @@ function renderLive(ev) {
     const useComp = (!liveCompFallback && !liveForceNative && list.length >= 2);
     lvModeSync(useComp ? 'comp' : 'native', list.length);
     if (useComp) {
+      /* 合成流只支持 360p/480p: 带着单路的高档切进全景时落回 480p, 按钮同步显示实际档 */
+      const cq = liveQv();
+      if (cq !== '360p' && cq !== '480p') {
+        liveQ = '480p';
+        try { localStorage.setItem(LIVE_Q_STORE_KEY, '480p'); } catch (e) {}
+        lvQSync();
+      }
       liveCompositePlay(list, ev);
     } else {
       vid.style.display = 'none';
@@ -4288,11 +4310,13 @@ function buildLiveGrid(vids) {
   g.classList.add('on');
   g.classList.toggle('n1', vids.length === 1);
   const gq = lvGridQ();
+  lvQSync();   /* 清掉合成失败残留的「合成无画面」角标, 恢复真实档位标签 */
   if (gq !== liveQv()) {
     try { toast('多路全景已按 ' + lvQText(gq) + ' 加载, 避免上行被 6 路打满'); } catch (e) {}
     const qb = document.getElementById('lv-q');
     if (qb) qb.textContent = lvQText(gq) + '·全景';
   }
+  g._lvDowngraded = false;
   vids.forEach((v, ix) => {
     const cell = document.createElement('div');
     cell.className = 'lvcell';
@@ -4339,6 +4363,18 @@ function buildLiveGrid(vids) {
       }
     });
     const lead = vs.find(v => !v.paused && !v.seeking) || vs[0];
+    /* 与哨兵总览同保护: 高挡多路 16 秒仍全格无 metadata = 上行顶不住, 自动降一档再试,
+       只往下走 (1080p→720p→480p), 480p 兜底不再降; 选项本身仍与总览一致全档可选 */
+    if (!liveUserPaused && !g._lvDowngraded && (gq === '1080p' || gq === '720p' || gq === 'orig')
+        && vs.length >= 2 && vs.every(v => v.readyState < 1)
+        && now0 - (vs[0]._srcAt || 0) > 16000) {
+      g._lvDowngraded = true;
+      const order = ['360p', '480p', '720p', '1080p', 'orig'];
+      const next = order[Math.max(0, order.indexOf(gq) - 1)];
+      try { toast('多路全景上行不足, 已自动降档 ' + lvQText(next)); } catch (e) {}
+      setLiveQ(next);
+      return;
+    }
     /* 换完整档会先把视频暂停, 数据到了要自己接着播; 用户主动暂停过就不插手 */
     if (!liveUserPaused) {
       vs.forEach(v => { if (v.paused && !v.ended && v.readyState >= 2) v.play().catch(() => {}); });
