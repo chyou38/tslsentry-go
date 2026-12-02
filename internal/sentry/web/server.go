@@ -46,7 +46,7 @@ import (
 var assets embed.FS
 
 // Version 由 -ldflags 注入；开发构建显示 dev。
-var Version = "3.2.269"
+var Version = "3.2.270"
 
 // Server 持有配置、扫描器与合成器。
 type Server struct {
@@ -274,8 +274,7 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 	case path == "/api/storage/init/progress":
 		s.storageInitProgress(w, r)
 	case path == "/api/usb/browse":
-		writeJSON(w, 200, map[string]any{"ok": true, "attached": gadget.ReadStatus("").LUNBacked,
-			"dir": r.URL.Query().Get("dir"), "dirs": []any{}, "files": []any{}})
+		s.usbBrowse(w, r)
 	case path == "/api/notify":
 		s.notifyAPI(w, r)
 	case path == "/api/app/poll":
@@ -405,7 +404,11 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 	case path == "/api/net/bt/pan" && r.Method == http.MethodPost:
 		s.netBTPAN(w, r)
 	case path == "/api/usb" && r.Method == http.MethodDelete:
-		writeJSON(w, 501, map[string]any{"ok": false, "msg": "U盘文件删除需在 USB 管理模式挂载后使用；当前先点连接车机U盘"})
+		if err := s.usbDeletePath(r.URL.Query().Get("path")); err != nil {
+			writeJSON(w, 500, map[string]any{"ok": false, "msg": err.Error()})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"ok": true, "msg": "已删除"})
 	default:
 		writeJSON(w, http.StatusNotImplemented, map[string]any{
 			"ok": false, "msg": "该接口在 Go 版尚未迁移：" + path,
@@ -1177,7 +1180,13 @@ func (s *Server) usbAttach(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 500, map[string]any{"ok": false, "msg": err.Error()})
 		return
 	}
-	writeJSON(w, 200, map[string]any{"ok": true, "attached": false, "msg": "已断开车机导出，可浏览镜像"})
+	// 镜像挂载后把待写入的锁车音一并落盘（队列文件写进根目录）。
+	if err := s.usbMountManage(); err != nil {
+		writeJSON(w, 200, map[string]any{"ok": false, "attached": false, "manage": false, "msg": "已断开车机导出，但挂载镜像失败: " + err.Error()})
+		return
+	}
+	_, _ = s.usbFlushBoom()
+	writeJSON(w, 200, map[string]any{"ok": true, "attached": false, "manage": true, "msg": "已连接：车机导出已断开，现在可写入U盘"})
 }
 
 func (s *Server) usbDetach(w http.ResponseWriter, r *http.Request) {
@@ -1192,6 +1201,10 @@ func (s *Server) usbDetach(w http.ResponseWriter, r *http.Request) {
 	g := gadget.ReadStatus("")
 	if g.LUNBacked && g.UDC != "" {
 		writeJSON(w, 200, map[string]any{"ok": true, "attached": true, "msg": "车机导出已连接"})
+		return
+	}
+	if err := usbUnmountManage(); err != nil {
+		writeJSON(w, 500, map[string]any{"ok": false, "msg": "U盘仍在写入/挂载中，暂不能恢复车机导出: " + err.Error()})
 		return
 	}
 	if err := gadget.Unbind(""); err != nil {

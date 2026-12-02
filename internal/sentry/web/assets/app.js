@@ -5282,7 +5282,7 @@ function stab(which) {
     refreshStorage(); loadDriveLock();
     if (!storageTimer) storageTimer = setInterval(() => { if (!document.hidden) refreshStorage(); }, 10000);
   }
-  if (which === 'car') refreshWraps();
+  if (which === 'car') { refreshWraps(); refreshCarUsb(); }
   if (which === 'skin') applyStyle(savedStyle());
   if (which === 'debug') dbgLoad();
   if (which === 'update') { otaCheck(false); autoLoad(); }
@@ -6487,8 +6487,16 @@ async function delAudio(f, isDone) {
   refreshAudio();
 }
 document.getElementById('audio-file').onchange = async function () {
+  if (!this.files || !this.files.length) return;
+  if (!carUsbManage) {
+    toast('⏳ 正在连接车机U盘…');
+    const a = await (await fetch('/api/usb/attach', {method: 'POST'})).json().catch(() => ({}));
+    if (!a.ok) { toast('❌ ' + (a.msg || '连接失败')); this.value = ''; refreshCarUsb(); return; }
+  }
   const j = await uploadFile(this, '/api/upload/audio');
-  if (j && j.ok) refreshAudio();
+  if (j && j.ok) { toast('✅ 已加入队列，连接期间会写入U盘根目录'); refreshAudio(); }
+  this.value = '';
+  refreshCarUsb();
 };
 
 /* 文件管理器 */
@@ -6592,6 +6600,26 @@ async function purgeTeslaCam_removed() {
 }
 /* ---------- 涂装 (Wraps) ---------- */
 let wrapAttached = false;   // 与文件管理共用同一个 U 盘管理状态
+let carUsbManage = false;
+function carUsbHtml(manage) {
+  if (manage) return '<div class="usbstrip on"><span class="ust-dot"></span><div class="ust-body">' +
+    '<div class="ust-t">已连接 · 可写入车机U盘</div>' +
+    '<div class="ust-s">车机导出已临时断开；写完点「恢复车机导出」，久不操作也会自动恢复</div></div>' +
+    '<button class="ust-btn" onclick="usbDetach()">恢复车机导出</button></div>';
+  return '<div class="usbstrip"><span class="ust-dot"></span><div class="ust-body">' +
+    '<div class="ust-t">未连接 · 车机正在正常读写</div>' +
+    '<div class="ust-s">上传锁车音 / 涂装时会自动连接（车机读取中断几秒），写完可手动恢复</div></div>' +
+    '<button class="ust-btn" onclick="usbAttach()">连接车机U盘</button></div>';
+}
+async function refreshCarUsb() {
+  const box = document.getElementById('car-usb');
+  if (!box) return;
+  try {
+    const j = await (await fetch('/api/usb/guard', {cache:'no-store'})).json();
+    carUsbManage = !!(j.manage || (!j.attached && !j.lun_backed));
+    box.innerHTML = carUsbHtml(carUsbManage);
+  } catch (e) { /* 保持上一帧 */ }
+}
 function wrapStatusHtml(attached) {
   if (!attached) return '';
   return '<div class="usbstrip on" style="margin-bottom:10px"><span class="ust-dot"></span><div class="ust-body">' +
@@ -6602,23 +6630,23 @@ function wrapStatusHtml(attached) {
 async function wrapAttach() {
   toast('⏳ 正在做即时 SEI 复检并连接 (车机读取将断开几秒)...');
   const j = await (await fetch('/api/usb/attach', { method: 'POST' })).json();
-  toast(j.ok ? '✅ 已连接车机U盘' : '❌ ' + j.msg);
-  await refreshWraps();
+  toast(j.ok ? '✅ 已连接车机U盘' : '❌ ' + (j.msg || '连接失败'));
+  await refreshWraps(); refreshCarUsb();
 }
 async function wrapDetach() {
   const j = await (await fetch('/api/usb/detach', { method: 'POST' })).json().catch(() => ({}));
   toast(j.ok ? '✅ ' + t('已恢复车机导出') : '❌ ' + t(j.msg || '恢复失败'));
-  await refreshWraps();
+  await refreshWraps(); refreshCarUsb();
 }
 async function refreshWraps() {
-  const st = document.getElementById('wraps-status');
+  const st = document.getElementById('wraps-status');   /* 状态条已统一上移，旧容器不存在 */
   const grid = document.getElementById('wraps-grid');
   let j;
   try {
     j = await (await fetch('/api/usb/browse?dir=' + encodeURIComponent('Wraps'))).json();
   } catch (e) { return; }
-  wrapAttached = !!j.attached;
-  st.innerHTML = wrapStatusHtml(wrapAttached);
+  wrapAttached = !!(j.manage || (!j.attached && !j.lun_backed));
+  if (st) st.innerHTML = wrapStatusHtml(wrapAttached);
   grid.innerHTML = '';
   if (!j.ok) {
     if (wrapAttached) grid.innerHTML = '<div class="hint">Wraps 目录不存在, 上传图片会自动创建</div>';

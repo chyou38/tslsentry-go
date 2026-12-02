@@ -360,6 +360,7 @@
     <div class="hint" id="net-err" style="display:none;color:#e8443f"></div>
   </div>
   <div id="tab-audio" style="display:none">
+    <div id="car-usb"></div>
     <div class="stabsec">锁车语音</div>
     <div class="hint">音频写入车机U盘根目录；命名为 LockChime.wav 即为锁车音，随缓存同步写入。</div>
     <label class="upbtn">＋ 上传音频 (wav/mp3, &lt;1MB)<input type="file" id="audio-file" accept=".wav,.mp3" hidden></label>
@@ -371,7 +372,6 @@
   <div id="tab-wraps" style="display:none">
     <div class="stabsec sep">涂装 / 牌照</div>
     <div class="hint">图片写入车机U盘 Wraps/ 目录，在车机端选择启用；连接时短暂断开车机读取，用完点「恢复车机导出」。</div>
-    <div id="wraps-status"></div>
     <label class="upbtn" id="wraps-upbtn">＋ 上传图片到 Wraps/ (png/jpg/webp, ≤100MB)<input type="file" id="wraps-file" accept=".png,.jpg,.jpeg,.webp" hidden multiple></label>
     <div id="wraps-grid" style="display:flex;flex-wrap:wrap;gap:10px;margin-top:12px"></div>
   </div>

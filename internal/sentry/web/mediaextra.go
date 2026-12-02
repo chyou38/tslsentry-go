@@ -947,7 +947,13 @@ func (s *Server) audioSetLock(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 500, map[string]any{"ok": false, "msg": err.Error()})
 		return
 	}
-	writeJSON(w, 200, map[string]any{"ok": true})
+	wrote := false
+	if usbManageMounted() {
+		if n, err := s.usbFlushBoom(); err == nil && n > 0 {
+			wrote = true
+		}
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "usb_written": wrote})
 }
 
 func (s *Server) audioDelete(w http.ResponseWriter, r *http.Request) {
@@ -983,7 +989,17 @@ func (s *Server) uploadAudio(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 500, map[string]any{"ok": false, "msg": err.Error()})
 		return
 	}
-	writeJSON(w, 200, map[string]any{"ok": true, "msg": "已加入队列, 缓存同步时写入车机U盘"})
+	wrote := false
+	if usbManageMounted() {
+		if n, err := s.usbFlushBoom(); err == nil && n > 0 {
+			wrote = true
+		}
+	}
+	msg := "已写入车机U盘根目录"
+	if !wrote {
+		msg = "已加入队列；点「连接车机U盘」时会写入根目录"
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "usb_written": wrote, "msg": msg})
 }
 
 // ---------- 文件浏览 / 清理 / FM ----------
@@ -1181,7 +1197,7 @@ func (s *Server) uploadFile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) uploadUSB(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, map[string]any{"ok": false, "msg": "车机U盘未连接或 Go 版 USB 挂载管理未启用；请先点「连接车机U盘」"})
+	s.usbUpload(w, r)
 }
 
 func (s *Server) uploadBrandLogo(w http.ResponseWriter, r *http.Request) {
