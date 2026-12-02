@@ -64,8 +64,8 @@
 <symbol id="i-brand" viewBox="0 0 24 24"><path d="M12 3.6l2.35 4.05 4.55.7-3.3 3.2.8 4.55L12 13.95 7.6 16.1l.8-4.55-3.3-3.2 4.55-.7z"/></symbol>
 </defs></svg>
 <header><h1><img class="blogo" id="blogo" src="/api/brand/logo" alt=""><span id="bname">TSL哨兵云</span></h1><span class="sub" id="stat"></span>
-<span id="live" title="车机在线只读同步状态" style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);background:var(--panel2);border:1px solid var(--line);border-radius:14px;padding:4px 10px;white-space:nowrap"><span id="livedot" style="width:7px;height:7px;border-radius:50%;background:#5f6b76"></span><span id="livetxt">同步状态</span></span>
-<nav class="tabs" id="tabs"></nav><button id="libbtn" title="我的作品" onclick="openLib()"><svg class="ic"><use href="#i-folder"/></svg></button><button id="theme" title="主题: 自动/浅色/深色" onclick="cycleTheme()"><svg class="ic"><use href="#i-theme"/></svg></button><button id="gear" title="设置"><svg class="ic"><use href="#i-gear"/></svg></button></header>
+<span id="live" title="实时缓存" style="display:inline-flex;align-items:center;font-size:12px;color:var(--muted);background:var(--panel2);border:1px solid var(--line);border-radius:14px;padding:4px 7px;white-space:nowrap"><span id="livedot" style="width:7px;height:7px;border-radius:50%;background:#5f6b76"></span></span>
+<nav class="tabs" id="tabs"></nav><span id="topstat" title="系统状态与网速 (设置→存储与系统状态 可开关)" style="display:none;align-items:center;gap:6px;font-size:11px;color:var(--muted);background:var(--panel2);border:1px solid var(--line);border-radius:14px;padding:4px 10px;white-space:nowrap"></span><button id="libbtn" title="我的作品" onclick="openLib()"><svg class="ic"><use href="#i-folder"/></svg></button><button id="theme" title="主题: 自动/浅色/深色" onclick="cycleTheme()"><svg class="ic"><use href="#i-theme"/></svg></button><button id="gear" title="设置"><svg class="ic"><use href="#i-gear"/></svg></button></header>
 <!-- 存储与系统状态卡已移入 个性化→设置→更新上方 (常驻展开) -->
 <div class="ovplay" id="ovplay">
   <div class="ovtop">
@@ -578,6 +578,19 @@
     <div class="updbtns" style="margin-top:16px"><button class="mini logout" onclick="doLogout()">退出登录</button></div>
   </div>
   <div id="tab-debug" style="display:none">
+  <div class="stabsec sep">存储与系统状态</div>
+    <nav class="storwrap" id="storwrap" style="padding:0">
+      <div class="storcard open" id="storcard">
+        <div class="storrow"><span class="storlab">虚拟U盘</span><span class="storval" id="storvusb"></span></div>
+        <div class="storbar"><i id="storvusbbar"></i></div>
+        <div class="storextra" id="storextra">
+          <div class="storrow"><span class="storlab">数据盘（XFS）</span><span class="storval" id="stortot"></span></div>
+          <div class="storbar"><i id="stortotbar"></i></div>
+          <div class="storsys"><span class="storlab">系统状态</span><div class="sysgrid" id="storsys"></div></div>
+        </div>
+      </div>
+    </nav>
+  <label class="nrow"><span>主界面显示系统状态与网速</span><input type="checkbox" id="set-topstat" onchange="topstatSave(this.checked)"></label>
     <div class="stabsec sep">界面与播放</div>
     <div class="updrow"><span class="updk">默认画质</span>
       <select id="qmode" class="arc-select" onchange="setQMode(this.value)">
@@ -653,18 +666,7 @@
     <div class="hint">语言设置保存在本机浏览器。</div>
   </div>
   <div id="tab-update" style="display:none">
-    <div class="stabsec sep">存储与系统状态</div>
-    <nav class="storwrap" id="storwrap" style="padding:0">
-      <div class="storcard open" id="storcard">
-        <div class="storrow"><span class="storlab">虚拟U盘</span><span class="storval" id="storvusb"></span></div>
-        <div class="storbar"><i id="storvusbbar"></i></div>
-        <div class="storextra" id="storextra">
-          <div class="storrow"><span class="storlab">数据盘（XFS）</span><span class="storval" id="stortot"></span></div>
-          <div class="storbar"><i id="stortotbar"></i></div>
-          <div class="storsys"><span class="storlab">系统状态</span><div class="sysgrid" id="storsys"></div></div>
-        </div>
-      </div>
-    </nav>
+    
     <div class="stabsec sep">地图与地点</div>
     <div class="updrow"><span class="updk">高德 Key</span><span class="updtag" id="amap-key-tag">—</span></div>
     <input id="amap-key" class="arc-input" type="password" style="width:100%;max-width:460px" autocomplete="new-password"

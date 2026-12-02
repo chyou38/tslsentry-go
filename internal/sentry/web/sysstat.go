@@ -25,6 +25,34 @@ type statSample struct {
 	at                time.Time
 	cpuTotal, cpuIdle uint64
 	ioRead, ioWrite   int64
+	netRx, netTx      int64
+}
+
+// readNetBytes 汇总非 lo 接口收发字节 (顶栏网速用)
+func readNetBytes() (rx, tx int64) {
+	b, err := os.ReadFile("/proc/net/dev")
+	if err != nil {
+		return 0, 0
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		i := strings.Index(line, ":")
+		if i < 0 {
+			continue
+		}
+		name := strings.TrimSpace(line[:i])
+		if name == "lo" || name == "" {
+			continue
+		}
+		f := strings.Fields(line[i+1:])
+		if len(f) < 16 {
+			continue
+		}
+		r, _ := strconv.ParseInt(f[0], 10, 64)
+		t, _ := strconv.ParseInt(f[8], 10, 64)
+		rx += r
+		tx += t
+	}
+	return
 }
 
 var devNameRe = regexp.MustCompile(`^(mmcblk\d+|sd[a-z]+|nvme\d+n\d+|vd[a-z]+|xvd[a-z]+)$`)
@@ -110,11 +138,13 @@ func blockTotal(path string) int64 {
 func (s *Server) sysStats() map[string]any {
 	total, idle := readCPUTicks()
 	ioR, ioW := readDiskBytes()
+	nR, nT := readNetBytes()
 	now := time.Now()
 	sysMu.Lock()
 	prev := sysPrev
 	cpuPct := -1.0
 	ioRPct, ioWPct := int64(0), int64(0)
+	netRPct, netTPct := int64(0), int64(0)
 	if !prev.at.IsZero() && total > prev.cpuTotal && now.Sub(prev.at) >= time.Second {
 		if d := total - prev.cpuTotal; d > 0 {
 			cpuPct = float64(d-(idle-prev.cpuIdle)) / float64(d) * 100
@@ -126,9 +156,15 @@ func (s *Server) sysStats() map[string]any {
 			if ioW >= prev.ioWrite {
 				ioWPct = int64(float64(ioW-prev.ioWrite) / dt)
 			}
+			if nR >= prev.netRx {
+				netRPct = int64(float64(nR-prev.netRx) / dt)
+			}
+			if nT >= prev.netTx {
+				netTPct = int64(float64(nT-prev.netTx) / dt)
+			}
 		}
 	}
-	sysPrev = statSample{at: now, cpuTotal: total, cpuIdle: idle, ioRead: ioR, ioWrite: ioW}
+	sysPrev = statSample{at: now, cpuTotal: total, cpuIdle: idle, ioRead: ioR, ioWrite: ioW, netRx: nR, netTx: nT}
 	sysMu.Unlock()
 
 	memUsed, memTotal := readMem()
@@ -136,6 +172,7 @@ func (s *Server) sysStats() map[string]any {
 		"mem_used": memUsed, "mem_total": memTotal,
 		"trans_n": ffmpegCount(),
 		"io_read": ioRPct, "io_write": ioWPct,
+		"net_rx": netRPct, "net_tx": netTPct,
 		"hw": map[string]any{"ok": hwOK(s.Cfg.VPUFFmpeg)},
 	}
 	if t := cpuTemp(); t != nil {

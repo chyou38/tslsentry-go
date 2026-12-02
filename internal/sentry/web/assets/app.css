@@ -125,8 +125,12 @@ html[data-theme="light"] .tab.active { background:#17191c; color:#fff; }
   header h1 { font-size:15px; }
   header h1 .blogo { width:28px; height:28px; }
   header .sub { display:none; }
-  #live { order:3; margin-left:0; max-width:108px; padding:4px 8px; }
-  #theme { order:4; margin-left:auto; } #gear { order:5; margin-left:0; } #out { order:6; margin-left:0; }
+  #live { order:2; margin-left:0; max-width:none; padding:4px 7px; }
+  #topstat { order:3; margin-left:auto; font-size:10.5px; padding:4px 8px; gap:5px; }
+  #topstat .ts-cpu, #topstat .ts-tx { display:none; }
+  #topstat[style*="display: none"] + #libbtn { margin-left:auto; }
+  #libbtn { order:4; margin-left:0; }
+  #theme { order:5; margin-left:0; } #gear { order:6; margin-left:0; } #out { order:7; margin-left:0; }
   /* 页签: 「分段控件」—— 灰槽里浮起一块选中的;
      每行最多 3 个, 5 个页签排成 3+2 两行, 保证每个标题都完整显示不被截断;
      计数收成右侧小徽章, 「实时浏览」没有计数也不会跟旁边几个对不齐 */

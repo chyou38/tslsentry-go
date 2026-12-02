@@ -2560,10 +2560,10 @@ async function refreshLive() {
   const dot = document.getElementById('livedot'), txt = document.getElementById('livetxt');
   if (live.running) {
     dot.style.background = '#4cc38a';
-    txt.textContent = t('实时缓存');
+    if (txt) txt.textContent = t('实时缓存');
   } else {
     dot.style.background = '#e8443f';
-    txt.textContent = t('缓存服务未运行');
+    if (txt) txt.textContent = t('缓存服务未运行');
   }
   // 存储卡: 默认只显示虚拟U盘, 点右下角小箭头再展开缓存区/总占用
   const sw = document.getElementById('storwrap');  const dk = live.disk;
@@ -2642,6 +2642,19 @@ async function refreshLive() {
     }
   } else {
     sw.style.display = 'none';
+  }
+  /* 顶栏系统状态+网速 chip (设置→存储与系统状态 可开关) */
+  const ts = document.getElementById('topstat');
+  if (ts) {
+    const on = localStorage.getItem('tsf_topstat') !== '0';
+    ts.style.display = on ? 'inline-flex' : 'none';
+    if (on) {
+      const sy2 = live.sys || {};
+      const tp2 = sy2.cpu_temp != null ? Math.round(sy2.cpu_temp) + '°C' : '—';
+      const cp2 = sy2.cpu_pct != null ? sy2.cpu_pct + '%' : '—';
+      ts.innerHTML = '<span>' + tp2 + '</span><span class="ts-cpu">CPU ' + cp2 +
+        '</span><span>↓' + fmtRate(sy2.net_rx) + '<span class="ts-tx"> ↑' + fmtRate(sy2.net_tx) + '</span></span>';
+    }
   }
   await pEv;   // syncEvents 内部已经按签名变化重绘, 这里不再重复处理
 }
@@ -5334,6 +5347,7 @@ function stab(which) {
   if (netTimer) { clearInterval(netTimer); netTimer = null; }
   if (storageTimer) { clearInterval(storageTimer); storageTimer = null; }
   if (which === 'settings') {
+    topstatUI();
     dbgLoad();
     applyStyle(savedStyle());
     renderLangGrid();
@@ -5580,6 +5594,15 @@ async function netLoad() {
   } catch (e) {
     netErr('应用失败');
   }
+}
+function fsz(n) { n = +n || 0; return n >= 1073741824 ? (n / 1073741824).toFixed(1) + 'GB' : Math.round(n / 1048576) + 'MB'; }
+function fmtRate(b) { b = +b || 0; return b >= 1048576 ? (b / 1048576).toFixed(1) + 'MB/s' : (b / 1024).toFixed(1) + 'KB/s'; }
+function topstatSave(on) { localStorage.setItem('tsf_topstat', on ? '1' : '0'); topstatUI(); }
+function topstatUI() {
+  const el = document.getElementById('set-topstat');
+  if (el) el.checked = localStorage.getItem('tsf_topstat') !== '0';
+  const ts = document.getElementById('topstat');
+  if (ts && localStorage.getItem('tsf_topstat') === '0') ts.style.display = 'none';
 }
 async function netTick() {
   try { netLive(await (await fetch('/api/net')).json()); } catch (e) {}
