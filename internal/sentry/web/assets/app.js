@@ -2589,13 +2589,22 @@ async function refreshLive() {
     const vu = document.getElementById('storvusb');
     if (vu) vu.title = t('车机 U 盘里已写入的数据 / 车机看到的容量');
     // 缓存区: 已缓存 / 用户分配额度; 未设额度才回退到已缓存+盘剩余
-    /* 数据盘子页占用卡: 与顶部存储卡同源, 展示整盘占用 */
-    if (document.getElementById('pwarc')) tset('pwarc', dk.disk_used, dk.disk_total, 'pwarcbar');
-    if (document.getElementById('pwtot')) tset('pwtot', dk.disk_used, dk.disk_total, 'pwtotbar');
-    if (document.getElementById('muarc')) tset('muarc', dk.disk_used, dk.disk_total, 'muarcbar');
-    if (document.getElementById('mutot')) tset('mutot', dk.disk_used, dk.disk_total, 'mutotbar');
-    // 数据盘: 整盘已用 / 整盘容量
-    tset('stortot', dk.disk_used, dk.disk_total, 'stortotbar');
+    /* 数据盘占用卡: 统一显示「容量 / 实际占用」, 实际占用扣掉虚拟U盘镜像, 不被镜像撑成 90%+ */
+    const xfsUsed = dk.disk_file_used != null ? dk.disk_file_used : dk.disk_used;
+    const xfsTotal = dk.disk_area_total != null ? dk.disk_area_total : dk.disk_total;
+    const xfsSet = (id, bar) => {
+      const v = document.getElementById(id);
+      if (!v) return;
+      const pct = xfsTotal ? Math.min(100, (xfsUsed * 100 / xfsTotal)) : 0;
+      v.textContent = fsz(xfsTotal || 0) + ' / ' + fsz(xfsUsed || 0) + ' · ' + pct.toFixed(1) + '%';
+      const b = document.getElementById(bar);
+      if (b) { b.style.width = pct.toFixed(1) + '%'; b.style.background = storColor(pct); }
+    };
+    xfsSet('pwarc', 'pwarcbar');
+    xfsSet('stortot', 'stortotbar');
+    xfsSet('pwtot', 'pwtotbar');
+    xfsSet('muarc', 'muarcbar');
+    xfsSet('mutot', 'mutotbar');
     // 系统状态 (同一折叠区): 三等分指标格, 标签在上/数值在下; 温度异常时染色
     const sy = live.sys, syEl = document.getElementById('storsys');
     if (syEl) {
@@ -3069,10 +3078,24 @@ async function pollDataDisk() {
     if (!r.ok) return;
     const d = await r.json();
     const fsz = n => n >= 1073741824 ? (n / 1073741824).toFixed(1) + 'GB' : Math.round(n / 1048576) + 'MB';
-    const dp = d.data_total ? Math.min(100, Math.round((d.data_used || 0) * 100 / d.data_total)) : 0;
+    const pctOf = (a, b) => (b > 0 ? Math.round(a * 100 / b) + '%' : '-');
+    /* 数据盘按「分区容量 / 实际占用」显示：实际占用扣掉虚拟U盘镜像, 不被镜像撑成 90%+ */
+    const fileUsed = (d.data_file_used !== undefined) ? d.data_file_used : (d.data_used || 0);
+    const areaTotal = (d.data_area_total !== undefined) ? d.data_area_total : (d.data_total || 0);
+    const dp = areaTotal ? Math.min(100, fileUsed * 100 / areaTotal) : 0;
     const av = document.getElementById('pwarc'), ab = document.getElementById('pwarcbar');
-    if (av) av.textContent = fsz(d.data_used || 0) + ' / ' + fsz(d.data_total || 0) + ' · ' + dp + '%';
+    if (av) av.textContent = fsz(areaTotal || 0) + ' / ' + fsz(fileUsed) + ' · ' + dp.toFixed(1) + '%';
     if (ab) { ab.style.width = dp + '%'; ab.style.background = storColor(dp); }
+    const note = document.getElementById('xfs-note');
+    if (note) {
+      const left = Math.max(0, areaTotal - fileUsed);
+      const imgSize = d.img_size || 0, imgUsed = d.img_used || 0;
+      const lowPct = Number(d.data_area_pct || 0);
+      const warn = lowPct >= 90 ? ('⚠ 数据区已用 ' + lowPct.toFixed(0) + '%，已自动清理缓存，请清理旧作品 · ') : '';
+      note.textContent = warn + '分区 ' + fsz(d.data_total || 0) + ' · 镜像 ' + fsz(imgSize) +
+        (imgUsed ? '（车机可用 ' + fsz(imgUsed) + '，' + pctOf(Math.max(0, imgSize - imgUsed), imgSize) + ' 安全保留不外占）' : '') +
+        ' · 数据区 ' + fsz(areaTotal) + '，已用 ' + fsz(fileUsed) + '，可再用 ' + fsz(left);
+    }
     const fv = document.getElementById('pwfm4'), fb2 = document.getElementById('pwfm4bar');
     if (fv) fv.textContent = fsz(d.derived_used || 0);
     if (fb2) fb2.style.width = (d.data_total ? Math.min(100, (d.derived_used || 0) * 100 / d.data_total) : 0) + '%';
@@ -5282,7 +5305,7 @@ function stab(which) {
     refreshStorage(); loadDriveLock();
     if (!storageTimer) storageTimer = setInterval(() => { if (!document.hidden) refreshStorage(); }, 10000);
   }
-  if (which === 'car') refreshWraps();
+  if (which === 'car') { refreshWraps(); refreshCarUsb(); }
   if (which === 'skin') applyStyle(savedStyle());
   if (which === 'debug') dbgLoad();
   if (which === 'update') { otaCheck(false); autoLoad(); }
@@ -6487,8 +6510,16 @@ async function delAudio(f, isDone) {
   refreshAudio();
 }
 document.getElementById('audio-file').onchange = async function () {
+  if (!this.files || !this.files.length) return;
+  if (!carUsbManage) {
+    toast('⏳ 正在连接车机U盘…');
+    const a = await (await fetch('/api/usb/attach', {method: 'POST'})).json().catch(() => ({}));
+    if (!a.ok) { toast('❌ ' + (a.msg || '连接失败')); this.value = ''; refreshCarUsb(); return; }
+  }
   const j = await uploadFile(this, '/api/upload/audio');
-  if (j && j.ok) refreshAudio();
+  if (j && j.ok) { toast('✅ 已加入队列，连接期间会写入U盘根目录'); refreshAudio(); }
+  this.value = '';
+  refreshCarUsb();
 };
 
 /* 文件管理器 */
@@ -6504,6 +6535,7 @@ function fmUpdate() {
   const all = document.getElementById('fm-all');
   const boxes = Array.from(document.querySelectorAll('#file-list .fm-chk'));
   const on = boxes.filter(b => b.checked).length;
+  if (!all) return;
   all.checked = boxes.length > 0 && on === boxes.length;
   all.indeterminate = on > 0 && on < boxes.length;
 }
@@ -6591,6 +6623,26 @@ async function purgeTeslaCam_removed() {
 }
 /* ---------- 涂装 (Wraps) ---------- */
 let wrapAttached = false;   // 与文件管理共用同一个 U 盘管理状态
+let carUsbManage = false;
+function carUsbHtml(manage) {
+  if (manage) return '<div class="usbstrip on"><span class="ust-dot"></span><div class="ust-body">' +
+    '<div class="ust-t">已连接 · 可写入车机U盘</div>' +
+    '<div class="ust-s">车机导出已临时断开；写完点「恢复车机导出」，久不操作也会自动恢复</div></div>' +
+    '<button class="ust-btn" onclick="usbDetach()">恢复车机导出</button></div>';
+  return '<div class="usbstrip"><span class="ust-dot"></span><div class="ust-body">' +
+    '<div class="ust-t">未连接 · 车机正在正常读写</div>' +
+    '<div class="ust-s">上传锁车音 / 涂装时会自动连接（车机读取中断几秒），写完可手动恢复</div></div>' +
+    '<button class="ust-btn" onclick="usbAttach()">连接车机U盘</button></div>';
+}
+async function refreshCarUsb() {
+  const box = document.getElementById('car-usb');
+  if (!box) return;
+  try {
+    const j = await (await fetch('/api/usb/guard', {cache:'no-store'})).json();
+    carUsbManage = !!(j.manage || (!j.attached && !j.lun_backed));
+    box.innerHTML = carUsbHtml(carUsbManage);
+  } catch (e) { /* 保持上一帧 */ }
+}
 function wrapStatusHtml(attached) {
   if (!attached) return '';
   return '<div class="usbstrip on" style="margin-bottom:10px"><span class="ust-dot"></span><div class="ust-body">' +
@@ -6601,23 +6653,23 @@ function wrapStatusHtml(attached) {
 async function wrapAttach() {
   toast('⏳ 正在做即时 SEI 复检并连接 (车机读取将断开几秒)...');
   const j = await (await fetch('/api/usb/attach', { method: 'POST' })).json();
-  toast(j.ok ? '✅ 已连接车机U盘' : '❌ ' + j.msg);
-  await refreshWraps();
+  toast(j.ok ? '✅ 已连接车机U盘' : '❌ ' + (j.msg || '连接失败'));
+  await refreshWraps(); refreshCarUsb();
 }
 async function wrapDetach() {
   const j = await (await fetch('/api/usb/detach', { method: 'POST' })).json().catch(() => ({}));
   toast(j.ok ? '✅ ' + t('已恢复车机导出') : '❌ ' + t(j.msg || '恢复失败'));
-  await refreshWraps();
+  await refreshWraps(); refreshCarUsb();
 }
 async function refreshWraps() {
-  const st = document.getElementById('wraps-status');
+  const st = document.getElementById('wraps-status');   /* 状态条已统一上移，旧容器不存在 */
   const grid = document.getElementById('wraps-grid');
   let j;
   try {
     j = await (await fetch('/api/usb/browse?dir=' + encodeURIComponent('Wraps'))).json();
   } catch (e) { return; }
-  wrapAttached = !!j.attached;
-  st.innerHTML = wrapStatusHtml(wrapAttached);
+  wrapAttached = !!(j.manage || (!j.attached && !j.lun_backed));
+  if (st) st.innerHTML = wrapStatusHtml(wrapAttached);
   grid.innerHTML = '';
   if (!j.ok) {
     if (wrapAttached) grid.innerHTML = '<div class="hint">Wraps 目录不存在, 上传图片会自动创建</div>';
@@ -6713,8 +6765,7 @@ async function refreshStorage() {
   if (req !== storageReq) return;
   if (!j.ok) { st.textContent = j.msg || '存储状态读取失败'; return; }
   storageData = j;
-  const usbStrip = document.getElementById('usb-status');
-  if (usbStrip) usbStrip.innerHTML = usbStatusHtml(!!j.attached, '');
+  /* 自愈状态条已移除，USB 页只保留存储/性能面板 */
   const linked = j.host_connected === true;
   const config = j.img_configured === true;
   const summary = document.getElementById('storage-summary');
@@ -6768,6 +6819,7 @@ async function refreshStorage() {
 }
 /* 自愈狗轻量状态: USB 页打开时 2s 轮询，不重复枚举磁盘 */
 async function refreshUsbGuard() {
+  if (!document.getElementById('usb-status')) return;   /* 状态条已下线 */
   try {
     const j = await (await fetch('/api/usb/guard', {cache:'no-store'})).json();
     if (!j.ok) return;
@@ -7069,7 +7121,6 @@ function switchArea(a) {
     pollDataDisk();   /* 数据盘: 刷新占用 */
   }
   curDir = a === 'usb' ? '' : '/archive/files';
-  refreshFiles();
 }
 function usbGuardText(g) {
   const s = (g && g.state) || '';
@@ -7129,14 +7180,10 @@ async function usbAttach() {
   const r = await fetch('/api/usb/attach', { method: 'POST' });
   const j = await r.json();
   toast(j.ok ? '✅ 已连接车机U盘' : '❌ ' + j.msg);
-  curDir = '';
-  refreshFiles();
 }
 async function usbDetach() {
   const j = await (await fetch('/api/usb/detach', { method: 'POST' })).json();
   toast(j.ok ? '✅ ' + t('已恢复车机导出') : '❌ ' + t(j.msg));
-  document.getElementById('dir-nav').style.display = 'none';
-  refreshFiles();
 }
 /* 行车锁: 车机写入(行车中)禁止读虚拟U盘镜像; 缓存/缩略图/预缓冲后台仍让路 */
 let DRIVE_LOCK_STATE = {on: true, locked: false, car_writing: false};
@@ -7215,6 +7262,8 @@ function goDir(d) {
   }
 }
 async function refreshFiles(dir) {
+  /* 网页内文件管理（上传/删除/移动/复制/重命名）已整体下线，界面无入口，这里直接跳过 */
+  if (!document.getElementById('dir-nav')) return;
   if (dir !== undefined) curDir = dir;
   fmSel.clear();
   fmDestCancel();
@@ -7315,7 +7364,8 @@ async function delFile(p) {
   await fetch(url + encodeURIComponent(p), { method: 'DELETE' });
   toast('已删除'); refreshFiles();
 }
-document.getElementById('anyfile-file').onchange = async function () {
+const anyfileEl = document.getElementById('anyfile-file');
+if (anyfileEl) anyfileEl.onchange = async function () {
   const url = area === 'usb' ? '/api/upload/usb' : '/api/upload/file';
   const j = await uploadFile(this, url, { path: area === 'usb' ? curDir : curDir });
   if (j && j.ok) refreshFiles();

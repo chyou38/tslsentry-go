@@ -46,7 +46,7 @@ import (
 var assets embed.FS
 
 // Version 由 -ldflags 注入；开发构建显示 dev。
-var Version = "3.2.268"
+var Version = "3.2.278"
 
 // Server 持有配置、扫描器与合成器。
 type Server struct {
@@ -95,6 +95,7 @@ func New(cfg sentryconfig.Config, addr string) *Server {
 	s.Comp = media.NewComposite(cfg.CellWidth, cfg.FFmpeg, cfg.FFprobe, cfg.VPUFFmpeg,
 		cfg.CompCacheDir, cfg.CompEvDir, cfg.CompPartDir)
 	s.startIndexer()
+	s.startSpaceGuard()
 	return s
 }
 
@@ -274,8 +275,7 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 	case path == "/api/storage/init/progress":
 		s.storageInitProgress(w, r)
 	case path == "/api/usb/browse":
-		writeJSON(w, 200, map[string]any{"ok": true, "attached": gadget.ReadStatus("").LUNBacked,
-			"dir": r.URL.Query().Get("dir"), "dirs": []any{}, "files": []any{}})
+		s.usbBrowse(w, r)
 	case path == "/api/notify":
 		s.notifyAPI(w, r)
 	case path == "/api/app/poll":
@@ -405,7 +405,11 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 	case path == "/api/net/bt/pan" && r.Method == http.MethodPost:
 		s.netBTPAN(w, r)
 	case path == "/api/usb" && r.Method == http.MethodDelete:
-		writeJSON(w, 501, map[string]any{"ok": false, "msg": "U盘文件删除需在 USB 管理模式挂载后使用；当前先点连接车机U盘"})
+		if err := s.usbDeletePath(r.URL.Query().Get("path")); err != nil {
+			writeJSON(w, 500, map[string]any{"ok": false, "msg": err.Error()})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"ok": true, "msg": "已删除"})
 	default:
 		writeJSON(w, http.StatusNotImplemented, map[string]any{
 			"ok": false, "msg": "该接口在 Go 版尚未迁移：" + path,
@@ -1138,6 +1142,16 @@ func (s *Server) storageStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{
 		"ok": true, "storage_ready": true, "storage_mount": s.Cfg.StorageMnt,
 		"data_root": s.Cfg.DataDir, "data_used": dataUsed, "data_total": dataTotal,
+		// 数据盘「实际占用」：扣掉虚拟U盘镜像本身，只算作品/快照/索引等真实数据。
+		// 分区容量仍是 statfs 得到的 XFS 总量，镜像再大也不该把数据盘显示成 92%。
+		"data_file_used": max64(0, dataUsed-imgUsed), "data_img_used": imgUsed,
+		"data_area_total": max64(0, dataTotal-imgUsed),
+		"data_area_pct": func() float64 {
+			if a := dataTotal - imgUsed; a > 0 {
+				return float64(max64(0, dataUsed-imgUsed)) * 100 / float64(a)
+			}
+			return 0
+		}(),
 		"derived_used": derivedUsed, "thumb_used": thumbUsed,
 		"udc": g.UDC, "state": g.State, "speed": g.Speed, "speed_text": g.SpeedText,
 		"max_text": g.MaxText, "otg_kind": "configfs", "lun_backed": g.LUNBacked,
@@ -1177,7 +1191,13 @@ func (s *Server) usbAttach(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 500, map[string]any{"ok": false, "msg": err.Error()})
 		return
 	}
-	writeJSON(w, 200, map[string]any{"ok": true, "attached": false, "msg": "已断开车机导出，可浏览镜像"})
+	// 镜像挂载后把待写入的锁车音一并落盘（队列文件写进根目录）。
+	if err := s.usbMountManage(); err != nil {
+		writeJSON(w, 200, map[string]any{"ok": false, "attached": false, "manage": false, "msg": "已断开车机导出，但挂载镜像失败: " + err.Error()})
+		return
+	}
+	_, _ = s.usbFlushBoom()
+	writeJSON(w, 200, map[string]any{"ok": true, "attached": false, "manage": true, "msg": "已连接：车机导出已断开，现在可写入U盘"})
 }
 
 func (s *Server) usbDetach(w http.ResponseWriter, r *http.Request) {
@@ -1192,6 +1212,10 @@ func (s *Server) usbDetach(w http.ResponseWriter, r *http.Request) {
 	g := gadget.ReadStatus("")
 	if g.LUNBacked && g.UDC != "" {
 		writeJSON(w, 200, map[string]any{"ok": true, "attached": true, "msg": "车机导出已连接"})
+		return
+	}
+	if err := usbUnmountManage(); err != nil {
+		writeJSON(w, 500, map[string]any{"ok": false, "msg": "U盘仍在写入/挂载中，暂不能恢复车机导出: " + err.Error()})
 		return
 	}
 	if err := gadget.Unbind(""); err != nil {

@@ -360,6 +360,7 @@
     <div class="hint" id="net-err" style="display:none;color:#e8443f"></div>
   </div>
   <div id="tab-audio" style="display:none">
+    <div id="car-usb"></div>
     <div class="stabsec">锁车语音</div>
     <div class="hint">音频写入车机U盘根目录；命名为 LockChime.wav 即为锁车音，随缓存同步写入。</div>
     <label class="upbtn">＋ 上传音频 (wav/mp3, &lt;1MB)<input type="file" id="audio-file" accept=".wav,.mp3" hidden></label>
@@ -371,7 +372,6 @@
   <div id="tab-wraps" style="display:none">
     <div class="stabsec sep">涂装 / 牌照</div>
     <div class="hint">图片写入车机U盘 Wraps/ 目录，在车机端选择启用；连接时短暂断开车机读取，用完点「恢复车机导出」。</div>
-    <div id="wraps-status"></div>
     <label class="upbtn" id="wraps-upbtn">＋ 上传图片到 Wraps/ (png/jpg/webp, ≤100MB)<input type="file" id="wraps-file" accept=".png,.jpg,.jpeg,.webp" hidden multiple></label>
     <div id="wraps-grid" style="display:flex;flex-wrap:wrap;gap:10px;margin-top:12px"></div>
   </div>
@@ -380,7 +380,6 @@
       <button id="area-usb" class="stab active" style="flex:1" onclick="switchArea('usb')"><svg class="ic"><use href="#i-usb"/></svg>车机U盘</button>
       <button id="area-archive" class="stab" style="flex:1" onclick="switchArea('archive')"><svg class="ic"><use href="#i-archive"/></svg>数据盘</button>
     </div>
-    <div id="usb-status" style="display:none"></div>
     <div id="drivelock-panel" class="pwwrap" style="margin-bottom:10px">
       <div class="arc-clean-head"><b>车机U盘 / 性能开关</b><span class="ust-pill" id="drivelock-state">…</span></div>
       <label class="dlk"><input id="drivelock-on" type="checkbox" onchange="saveDriveLock()"><span>行车中锁定虚拟U盘</span></label>
@@ -459,41 +458,13 @@
     </div>
     <div id="arch-hint" class="hint" style="display:none">数据盘：作品、快照与派生文件，均在 XFS 数据盘上；无独立缓存区。</div>
     <div class="pwwrap" id="pwwrap" style="display:none">
-      <div class="storrow"><span class="storlab">数据盘（XFS）占用</span><span class="storval" id="pwarc">读取中…</span></div>
+      <div class="storrow"><span class="storlab">数据盘（XFS · 不含镜像）容量 / 实际占用</span><span class="storval" id="pwarc">读取中…</span></div>
       <div class="storbar"><i id="pwarcbar"></i></div>
       <div class="storrow"><span class="storlab">其中·派生/合成缓存</span><span class="storval" id="pwfm4">读取中…</span></div>
       <div class="storbar"><i id="pwfm4bar"></i></div>
       <div class="storrow"><span class="storlab">其中·缩略图</span><span class="storval" id="pwthumb">读取中…</span></div>
       <div class="storbar"><i id="pwthumbbar"></i></div>
-      <div class="hint">数据盘为唯一存储：虚拟U盘镜像、作品、快照与派生缓存都在其上；不做预缓冲与缓存自动清理。</div>
-    </div>
-    <div id="dir-nav" style="display:none">
-      <div style="display:flex;gap:8px;margin-bottom:10px">
-        <input id="dest-dir" placeholder="/" style="flex:1;background:#161c22;border:1px solid #3a4652;border-radius:8px;color:#e8eaed;padding:8px 10px;font-size:12px;outline:none">
-        <button onclick="goDir(document.getElementById('dest-dir').value)" style="background:#e8443f;border:none;color:#fff;border-radius:8px;padding:0 14px;font-size:12px;cursor:pointer">跳转</button>
-      </div>
-      <div id="crumb" style="font-size:12px;color:#5ea9ff;margin-bottom:8px;line-height:1.8"></div>
-      <label class="upbtn" id="upbtn">＋ 上传文件到当前目录 (任意类型, ≤100MB)<input type="file" id="anyfile-file" hidden></label>
-      <div id="fm-bar" class="fm-bar">
-        <div class="row" style="justify-content:space-between;margin-bottom:8px">
-          <label class="row" style="cursor:pointer;font-size:12.5px;gap:6px">
-            <input type="checkbox" id="fm-all" style="width:17px;height:17px;accent-color:var(--accent);cursor:pointer" onchange="fmAll(this.checked)"> 全选
-          </label>
-          <span class="fm-count" id="fm-count">已选 0 项</span>
-        </div>
-        <div class="row">
-          <button class="fm-danger" onclick="fmOp('delete')"><svg class="ic"><use href="#i-trash"/></svg>删除</button>
-          <button onclick="fmOp('move')"><svg class="ic"><use href="#i-move"/></svg>移动</button>
-          <button onclick="fmOp('copy')"><svg class="ic"><use href="#i-copy"/></svg>复制</button>
-          <button onclick="fmOp('rename')"><svg class="ic"><use href="#i-pen"/></svg>重命名</button>
-        </div>
-        <div class="row" id="fm-dest" style="display:none;margin-top:8px">
-          <input class="fm-dest-input" id="fm-dest-input" placeholder="目标目录">
-          <button class="fm-go" onclick="fmDestGo()">执行</button>
-          <button onclick="fmDestCancel()">取消</button>
-        </div>
-      </div>
-      <div id="file-list"></div>
+      <div class="hint" id="xfs-note">容量与占用都不含虚拟U盘镜像（镜像单独计入虚拟盘容量）；这里只剩作品、快照与派生缓存可用空间。</div>
     </div>
   </div>
   <div id="tab-notify" style="display:none">
