@@ -46,7 +46,7 @@ import (
 var assets embed.FS
 
 // Version 由 -ldflags 注入；开发构建显示 dev。
-var Version = "3.2.277"
+var Version = "3.2.278"
 
 // Server 持有配置、扫描器与合成器。
 type Server struct {
@@ -95,6 +95,7 @@ func New(cfg sentryconfig.Config, addr string) *Server {
 	s.Comp = media.NewComposite(cfg.CellWidth, cfg.FFmpeg, cfg.FFprobe, cfg.VPUFFmpeg,
 		cfg.CompCacheDir, cfg.CompEvDir, cfg.CompPartDir)
 	s.startIndexer()
+	s.startSpaceGuard()
 	return s
 }
 
@@ -1145,6 +1146,12 @@ func (s *Server) storageStatus(w http.ResponseWriter, r *http.Request) {
 		// 分区容量仍是 statfs 得到的 XFS 总量，镜像再大也不该把数据盘显示成 92%。
 		"data_file_used": max64(0, dataUsed-imgUsed), "data_img_used": imgUsed,
 		"data_area_total": max64(0, dataTotal-imgUsed),
+		"data_area_pct": func() float64 {
+			if a := dataTotal - imgUsed; a > 0 {
+				return float64(max64(0, dataUsed-imgUsed)) * 100 / float64(a)
+			}
+			return 0
+		}(),
 		"derived_used": derivedUsed, "thumb_used": thumbUsed,
 		"udc": g.UDC, "state": g.State, "speed": g.Speed, "speed_text": g.SpeedText,
 		"max_text": g.MaxText, "otg_kind": "configfs", "lun_backed": g.LUNBacked,

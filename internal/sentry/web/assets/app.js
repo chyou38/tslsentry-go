@@ -3090,7 +3090,9 @@ async function pollDataDisk() {
     if (note) {
       const left = Math.max(0, areaTotal - fileUsed);
       const imgSize = d.img_size || 0, imgUsed = d.img_used || 0;
-      note.textContent = '分区 ' + fsz(d.data_total || 0) + ' · 镜像 ' + fsz(imgSize) +
+      const lowPct = Number(d.data_area_pct || 0);
+      const warn = lowPct >= 90 ? ('⚠ 数据区已用 ' + lowPct.toFixed(0) + '%，已自动清理缓存，请清理旧作品 · ') : '';
+      note.textContent = warn + '分区 ' + fsz(d.data_total || 0) + ' · 镜像 ' + fsz(imgSize) +
         (imgUsed ? '（车机可用 ' + fsz(imgUsed) + '，' + pctOf(Math.max(0, imgSize - imgUsed), imgSize) + ' 安全保留不外占）' : '') +
         ' · 数据区 ' + fsz(areaTotal) + '，已用 ' + fsz(fileUsed) + '，可再用 ' + fsz(left);
     }
