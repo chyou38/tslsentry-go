@@ -3,6 +3,8 @@ package web
 // misc.go：OTA 检查/自动更新开关、体检历史清理、浏览器推送上传兜底。
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -138,20 +141,161 @@ func urlParseHost(raw string) (string, error) {
 	return u.Host, nil
 }
 
+// otaApply 下载发布仓库里的静态二进制，校验后原子替换当前可执行文件并重启服务。
+// 只替换二进制本身，配置/录像/索引都不动；失败时保留原文件，不会把设备升成砖。
 func (s *Server) otaApply(w http.ResponseWriter, r *http.Request) {
-	// Go 版以单个静态二进制交付；升级必须替换 systemd 单元指向的文件并重启。
-	// 清单没有 binary_url 时不能假装升级成功。
 	m, _, err := s.otaManifest()
 	if err != nil {
 		writeJSON(w, 200, map[string]any{"ok": false, "msg": "检查更新失败: " + err.Error()})
 		return
 	}
-	url := strVal(m["binary_url"])
-	if url == "" {
-		writeJSON(w, 200, map[string]any{"ok": false, "msg": "更新清单未提供 binary_url，Go 版请通过安装包/部署脚本升级"})
+	raw := strVal(m["binary_url"])
+	if raw == "" {
+		// 清单不写 URL 时按「仓库 + 版本 + 渠道」推导 Release 资产地址：
+		// 稳定版 vX，测试版 vX-beta。两个分支共用同一份 version.json，发布时只打 tag、挂资产。
+		repo := os.Getenv("TSF_OTA_REPO")
+		if repo == "" {
+			repo = "chyou38/tslsentry-go"
+		}
+		tag := "v" + strVal(m["version"])
+		if s.Settings.Load().UpdateChannel == "beta" {
+			tag += "-beta"
+		}
+		raw = "https://github.com/" + repo + "/releases/download/" + tag + "/tslsentryd-arm64"
+	}
+	sha := strings.ToLower(strings.TrimSpace(strVal(m["sha256"])))
+	exe, err := os.Executable()
+	if err != nil {
+		writeJSON(w, 200, map[string]any{"ok": false, "msg": "取当前程序路径失败: " + err.Error()})
 		return
 	}
-	writeJSON(w, 200, map[string]any{"ok": false, "msg": "自动替换 Go 二进制尚未启用；请用部署脚本安装 " + url})
+	if p, e := filepath.EvalSymlinks(exe); e == nil {
+		exe = p
+	}
+	tmp, err := s.otaDownload(raw, sha, filepath.Dir(exe))
+	if err != nil {
+		writeJSON(w, 200, map[string]any{"ok": false, "msg": "下载或校验失败: " + err.Error()})
+		return
+	}
+	prev := exe + ".prev"
+	if data, e := os.ReadFile(exe); e == nil {
+		_ = os.WriteFile(prev, data, 0o755) // 留一份升级前副本，供回滚
+	}
+	if err := os.Chmod(tmp, 0o755); err != nil {
+		_ = os.Remove(tmp)
+		writeJSON(w, 200, map[string]any{"ok": false, "msg": "设置权限失败: " + err.Error()})
+		return
+	}
+	if err := os.Rename(tmp, exe); err != nil {
+		_ = os.Remove(tmp)
+		writeJSON(w, 200, map[string]any{"ok": false, "msg": "替换程序失败: " + err.Error()})
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "msg": "已替换为 v" + strVal(m["version"]) + "，服务重启中（约 5 秒）"})
+	go s.otaRestart()
+}
+
+// otaDownload 流式下载并校验 sha256（清单没给 sha256 时只校验大小与 ELF magic）。
+func (s *Server) otaDownload(raw, sha, dir string) (string, error) {
+	u := raw
+	if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
+		return "", fmt.Errorf("binary_url 非法")
+	}
+	cli := &http.Client{Timeout: 90 * time.Second}
+	resp, err := cli.Get(u)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return "", fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	f, err := os.CreateTemp(dir, ".tslsentryd-upd-*")
+	if err != nil {
+		return "", err
+	}
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(resp.Body, 256<<20))
+	if err != nil {
+		_ = f.Close()
+		_ = os.Remove(f.Name())
+		return "", err
+	}
+	_ = f.Close()
+	if n < 1<<20 {
+		_ = os.Remove(f.Name())
+		return "", fmt.Errorf("文件过小（%d 字节）", n)
+	}
+	if sha != "" && hex.EncodeToString(h.Sum(nil)) != sha {
+		_ = os.Remove(f.Name())
+		return "", fmt.Errorf("sha256 不匹配")
+	}
+	if !shaIsELF(f.Name()) {
+		_ = os.Remove(f.Name())
+		return "", fmt.Errorf("下载内容不是可执行文件")
+	}
+	return f.Name(), nil
+}
+
+func shaIsELF(p string) bool {
+	f, err := os.Open(p)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	var b [4]byte
+	if _, err := io.ReadFull(f, b[:]); err != nil {
+		return false
+	}
+	return b[0] == 0x7f && b[1] == 'E' && b[2] == 'L' && b[3] == 'F'
+}
+
+// otaRestart 通过 systemd 重启自身；systemd-run 不阻塞，避免请求还没返回进程就被杀。
+func (s *Server) otaRestart() {
+	time.Sleep(time.Second)
+	unit := "tslsentryd-selfupdate-" + strconv.FormatInt(time.Now().Unix(), 10)
+	if err := exec.Command("systemd-run", "--no-block", "--unit="+unit, "systemctl", "restart", "tslsentryd").Run(); err == nil {
+		return
+	}
+	_ = exec.Command("systemctl", "restart", "tslsentryd").Run()
+}
+
+// otaRollback 用升级前副本覆盖回去并重启。
+func (s *Server) otaRollback(w http.ResponseWriter, r *http.Request) {
+	exe, err := os.Executable()
+	if err != nil {
+		writeJSON(w, 200, map[string]any{"ok": false, "msg": err.Error()})
+		return
+	}
+	if p, e := filepath.EvalSymlinks(exe); e == nil {
+		exe = p
+	}
+	data, err := os.ReadFile(exe + ".prev")
+	if err != nil || len(data) < 1<<20 {
+		writeJSON(w, 200, map[string]any{"ok": false, "msg": "没有可回滚的备份（首次升级后会生成）"})
+		return
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(exe), ".tslsentryd-rb-*")
+	if err != nil {
+		writeJSON(w, 200, map[string]any{"ok": false, "msg": err.Error()})
+		return
+	}
+	name := tmp.Name()
+	_, werr := tmp.Write(data)
+	_ = tmp.Close()
+	if werr != nil {
+		_ = os.Remove(name)
+		writeJSON(w, 200, map[string]any{"ok": false, "msg": werr.Error()})
+		return
+	}
+	_ = os.Chmod(name, 0o755)
+	if err := os.Rename(name, exe); err != nil {
+		_ = os.Remove(name)
+		writeJSON(w, 200, map[string]any{"ok": false, "msg": err.Error()})
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "msg": "已回滚到升级前版本，服务重启中"})
+	go s.otaRestart()
 }
 
 func (s *Server) otaAuto(w http.ResponseWriter, r *http.Request) {
@@ -167,10 +311,6 @@ func (s *Server) otaAuto(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{"ok": true})
-}
-
-func (s *Server) otaRollback(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, map[string]any{"ok": false, "msg": "Go 版暂无可回滚的二进制备份"})
 }
 
 func (s *Server) doctorHistory(w http.ResponseWriter, r *http.Request) {

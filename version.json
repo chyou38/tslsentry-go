@@ -1,9 +1,11 @@
 {
   "app": "TSL哨兵云",
-  "version": "3.2.264",
+  "version": "3.2.265",
   "component": "sy910-go",
   "date": "2026-12-02",
   "notes": [
-    "OTA 发布源切到 chyou38/tslsentry-go：main=稳定版、beta=测试版"
-  ]
+    "OTA 支持一键自更新：下载 Release 资产 tslsentryd-arm64，校验 sha256/ELF 后原子替换并重启，失败不动原文件，保留 .prev 可回滚",
+    "OTA 发布源：main=稳定版、beta=测试版；发布只需打 tag 并挂同名二进制资产"
+  ],
+  "sha256": "ea786d1021dfebc6529be4d435f489d21499f968ef27409f1b1843a3220921bc"
 }
