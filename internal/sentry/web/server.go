@@ -46,7 +46,7 @@ import (
 var assets embed.FS
 
 // Version 由 -ldflags 注入；开发构建显示 dev。
-var Version = "3.2.283"
+var Version = "3.2.285"
 
 // Server 持有配置、扫描器与合成器。
 type Server struct {
@@ -1232,12 +1232,25 @@ func (s *Server) usbDetach(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 500, map[string]any{"ok": false, "msg": err.Error()})
 		return
 	}
-	if err := gadget.SetLUNFile("", s.Cfg.ImgPath); err != nil {
-		writeJSON(w, 500, map[string]any{"ok": false, "msg": err.Error()})
-		return
+	// 卸载管理挂载后 loop 设备可能稍后才释放，立即写 LUN/绑定会偶发 EBUSY；
+	// 重试几次，确保车机U盘一定能还回去。
+	var lastErr error
+	for i := 0; i < 5; i++ {
+		if err := gadget.SetLUNFile("", s.Cfg.ImgPath); err != nil {
+			lastErr = err
+			time.Sleep(400 * time.Millisecond)
+			continue
+		}
+		if err := gadget.Bind("", ""); err != nil {
+			lastErr = err
+			time.Sleep(400 * time.Millisecond)
+			continue
+		}
+		lastErr = nil
+		break
 	}
-	if err := gadget.Bind("", ""); err != nil {
-		writeJSON(w, 500, map[string]any{"ok": false, "msg": err.Error()})
+	if lastErr != nil {
+		writeJSON(w, 500, map[string]any{"ok": false, "msg": "恢复车机导出失败: " + lastErr.Error()})
 		return
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "attached": true, "msg": "已恢复车机导出"})

@@ -7146,10 +7146,12 @@ async function usbAttach() {
   const r = await fetch('/api/usb/attach', { method: 'POST' });
   const j = await r.json();
   toast(j.ok ? '✅ 已连接车机U盘' : '❌ ' + j.msg);
+  await refreshCarUsb(); refreshWraps();
 }
 async function usbDetach() {
   const j = await (await fetch('/api/usb/detach', { method: 'POST' })).json();
   toast(j.ok ? '✅ ' + t('已恢复车机导出') : '❌ ' + t(j.msg));
+  await refreshCarUsb(); refreshWraps();
 }
 /* 行车锁: 车机写入(行车中)禁止读虚拟U盘镜像; 缓存/缩略图/预缓冲后台仍让路 */
 let DRIVE_LOCK_STATE = {on: true, locked: false, car_writing: false};
