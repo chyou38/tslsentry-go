@@ -46,7 +46,7 @@ import (
 var assets embed.FS
 
 // Version 由 -ldflags 注入；开发构建显示 dev。
-var Version = "3.2.292"
+var Version = "3.2.293"
 
 // Server 持有配置、扫描器与合成器。
 type Server struct {
@@ -96,6 +96,8 @@ func New(cfg sentryconfig.Config, addr string) *Server {
 		cfg.CompCacheDir, cfg.CompEvDir, cfg.CompPartDir)
 	s.startIndexer()
 	s.startSpaceGuard()
+	s.startCompositePreheat()
+	s.startSentryPush()
 	return s
 }
 

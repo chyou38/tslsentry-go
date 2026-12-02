@@ -3882,7 +3882,7 @@ function lvBufferThenPlay(v) {
       if (st) st.textContent = '';
       v.play().catch(() => {}); return;
     }
-    if (Date.now() - t0 > 8000) { if (st) st.textContent = ''; v.play().catch(() => {}); return; }
+    if (Date.now() - t0 > 20000) { if (st) st.textContent = ''; v.play().catch(() => {}); return; }
     if (st) st.textContent = '缓冲中…';
     setTimeout(tick, 300);
   };
@@ -3985,9 +3985,17 @@ function liveCompositePlay(list, ev) {
   }, { once: true });
   vid.addEventListener('error', fail, { once: true });
   vid._lvBase = ''; vid._lvSwapped = true;   /* 合成流不做 20 秒档替换 */
+  /* 六路硬解只有约 1.0x 实时, 冷缓存要整段拼完(约十几秒)才会回全片;
+     这段时间必须明说"合成中", 不能像以前那样 9 秒就判死并写"合成无画面" */
+  const st = document.getElementById('lv-status');
+  if (st) st.textContent = '合成中…（首次约 15 秒）';
   vid.src = liveCompositeUrl(list, lvGridQ(), LIVE_TAIL);
   try { vid.load(); } catch (e) {}
-  setTimeout(() => { if (!vid.isConnected) return; if (vid.readyState < 1) fail(); }, 9000);
+  setTimeout(() => {
+    if (!vid.isConnected || vid.readyState >= 1) return;
+    if (st) st.textContent = '';
+    fail();
+  }, 26000);
 }
 function lvUrl(u, full, qOverride) {
   const q = qOverride || liveQv();

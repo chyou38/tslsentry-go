@@ -172,6 +172,20 @@ func (c *Composite) Meta(req CompRequest) (cached bool, offset, dur float64) {
 	return true, m.Offset, m.Dur
 }
 
+// Preheat 后台把定长片段预合成到缓存（不占播放请求的等待时间）。
+// 六路硬解只有约 1.0x 实时，等用户点开再合成必然要干等 15 秒以上；
+// 有新的行车记录/哨兵片段就先在后台拼好，前端点开直接读缓存。
+func (c *Composite) Preheat(req CompRequest) bool {
+	if req.Tail <= 0 {
+		return false
+	}
+	if c.CachedFile(req) != "" {
+		return false
+	}
+	c.ensureJob(req)
+	return true
+}
+
 func (c *Composite) ensureJob(req CompRequest) *compJob {
 	key := c.CacheKey(req)
 	out := filepath.Join(c.cachePool(req.Paths), key+".mp4")
@@ -420,6 +434,9 @@ func (c *Composite) probeDuration(path string) float64 {
 }
 
 // Stream 先查缓存，未命中则启动任务并跟读正在写入的 .part。
+// 定长片段（tail>0）先等整段合成完再整段发送：六路硬解在 SY910 上只有约 1.0x 实时，
+// 边转边播必然中途断流（浏览器缓冲被抽干 = “无法合成视频”）；等 16 秒后一次给全段，
+// 播放器可正常缓冲/拖动，体验远好于播两秒卡一次。
 func (c *Composite) Stream(ctx context.Context, w http.ResponseWriter, r *http.Request, req CompRequest) {
 	if f := c.CachedFile(req); f != "" {
 		w.Header().Set("X-TSF-Variant", "composite")
@@ -427,6 +444,23 @@ func (c *Composite) Stream(ctx context.Context, w http.ResponseWriter, r *http.R
 		return
 	}
 	j := c.ensureJob(req)
+	if req.Tail > 0 && req.Tail <= 90 {
+		wait := time.Duration(req.Tail*1.4+12) * time.Second
+		if wait > 90*time.Second {
+			wait = 90 * time.Second
+		}
+		select {
+		case <-j.done:
+		case <-time.After(wait):
+		case <-ctx.Done():
+			return
+		}
+		if f := c.CachedFile(req); f != "" {
+			w.Header().Set("X-TSF-Variant", "composite")
+			_ = ServeLocal(w, r, f, "video/mp4")
+			return
+		}
+	}
 	deadline := time.Now().Add(6 * time.Second)
 	var f *os.File
 	for time.Now().Before(deadline) {
