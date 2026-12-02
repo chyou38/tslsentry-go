@@ -46,7 +46,7 @@ import (
 var assets embed.FS
 
 // Version 由 -ldflags 注入；开发构建显示 dev。
-var Version = "3.2.267"
+var Version = "3.2.268"
 
 // Server 持有配置、扫描器与合成器。
 type Server struct {

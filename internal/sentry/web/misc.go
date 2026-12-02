@@ -68,7 +68,7 @@ func (s *Server) otaManifest() (map[string]any, string, error) {
 	// GitHub Contents API 最先：CDN 镜像按分支缓存, 刚发布的新版本会被旧缓存挡住;
 	// api.github.com 每次都是分支最新内容, 实测设备侧可直连(0.6s)。
 	if m, ok := fetchGitHubAPIManifest(repo, branch); ok {
-		return m, "api.github.com/" + repo + "@" + branch, nil
+		return m, "https://api.github.com/" + repo + "@" + branch, nil
 	}
 	srcs := []string{
 		"https://ghfast.top/https://raw.githubusercontent.com/" + repo + "/" + branch + "/version.json",

@@ -49,8 +49,25 @@ CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
 
 - `main`：稳定版，只放验证过的提交，OTA 稳定渠道读取它
 - `beta`：测试版，日常开发提交先落这里，验证通过后再同步到 `main`
-- 版本号单调递增（如 `3.2.263`），`version.json` 同时给出 `version`、`date`、`notes`
-- 发布源版本低于本机版本时，页面显示「源版本落后（属正常）」，不会误触发升级
+- 版本号单调递增（如 `3.2.268`），`version.json` 同时给出 `version`、`sha256`、`size`、`date`、`notes`
+
+### 一键发布（推荐）
+
+```sh
+GH_TB_TOKEN=<你的 PAT> ./scripts/release.sh 3.2.268 beta "修复 xxx"
+GH_TB_TOKEN=<你的 PAT> ./scripts/release.sh 3.2.268 stable "3.2.268 转正"
+```
+
+脚本做四件事：构建 ARM64 二进制 → 写回 `version.json` 的版本/哈希/大小/日期 → 提交并推送对应分支 → 建 Release 并挂同名资产 `tslsentryd-arm64`。设备端 OTA 只需看到分支上的 `version.json` 变化即可升级。
+
+### OTA 更新链路
+
+1. 清单读取：优先 `api.github.com` Contents API（分支最新内容，不受 CDN 缓存影响），失败再回退 `ghfast.top` / `jsdelivr` / `raw.githubusercontent.com`
+2. 资产下载：`https://github.com/<repo>/releases/download/v<ver>[-beta]/tslsentryd-arm64`
+3. 校验：sha256 + 体积下限 + ELF 头，任一不符直接放弃，原程序不动
+4. 替换：原子 rename，重启服务；旧版本留在 `tslsentryd.prev`，可回滚
+
+发布源版本低于本机版本时，页面显示「源版本落后（属正常）」，不会误触发升级。
 
 ## 目录结构
 
