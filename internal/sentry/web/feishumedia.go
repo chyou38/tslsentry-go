@@ -39,7 +39,7 @@ func (s *Server) feishuRecv(c notifyConf) (string, string, error) {
 	return recv, rtype, nil
 }
 
-func (s *Server) feishuSendMsg(msgType, content string) error {
+func (s *Server) feishuSendMsg(msgType string, content any) error {
 	c := s.notifyLoad()
 	tok, err := s.feishuToken(c)
 	if err != nil {
@@ -49,7 +49,13 @@ func (s *Server) feishuSendMsg(msgType, content string) error {
 	if err != nil {
 		return err
 	}
-	body, _ := json.Marshal(map[string]any{"receive_id": recv, "msg_type": msgType, "content": content})
+	// 飞书要求 content 是 JSON 字符串 (卡片传 map 时先序列化)
+	cs, ok := content.(string)
+	if !ok {
+		b, _ := json.Marshal(content)
+		cs = string(b)
+	}
+	body, _ := json.Marshal(map[string]any{"receive_id": recv, "msg_type": msgType, "content": cs})
 	u := "https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type=" + url.QueryEscape(rtype)
 	req, _ := http.NewRequest("POST", u, strings.NewReader(string(body)))
 	req.Header.Set("Content-Type", "application/json")

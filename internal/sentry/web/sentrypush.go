@@ -10,6 +10,8 @@ package web
 
 import (
 	"encoding/json"
+
+	"github.com/chyou38/tslsentry-go/internal/sentry/clips"
 	"fmt"
 	"log"
 	"os"
@@ -76,22 +78,29 @@ func (s *Server) sentryPushOnce(seen *map[string]bool, first *bool, statePath st
 	}
 
 	evs := s.Scanner.Events(false)
-	sentry := evs["SentryClips"]
 
 	// 只推"已写完 moov 的成品"，写入中的不推（车机还在写会读坏文件）
-	names := make([]string, 0, len(sentry))
-	for _, ev := range sentry {
-		if len(ev.Videos) < 2 {
-			continue
+	// 哨兵警觉 + 手动保存两类事件都推 (旧 Python 版口径)
+	type ent struct{ cat, name string }
+	var names []ent
+	for _, cat := range []string{"SentryClips", "SavedClips"} {
+		minV := 2
+		if cat == "SavedClips" {
+			minV = 1
 		}
-		names = append(names, ev.Name)
+		for _, ev := range evs[cat] {
+			if len(ev.Videos) < minV {
+				continue
+			}
+			names = append(names, ent{cat, ev.Name})
+		}
 	}
-	sort.Strings(names)
+	sort.Slice(names, func(i, j int) bool { return names[i].cat+"/"+names[i].name < names[j].cat+"/"+names[j].name })
 
 	if *first {
 		// 基线：把现有事件全部标为已推送，避免开机刷屏历史
-		for _, n := range names {
-			(*seen)["SentryClips/"+n] = true
+		for _, e := range names {
+			(*seen)[e.cat+"/"+e.name] = true
 		}
 		*first = false
 		s.savePushState(statePath, *seen)
@@ -100,33 +109,30 @@ func (s *Server) sentryPushOnce(seen *map[string]bool, first *bool, statePath st
 	}
 
 	pushed := 0
-	for _, n := range names {
-		key := "SentryClips/" + n
+	for _, e := range names {
+		key := e.cat + "/" + e.name
 		if (*seen)[key] {
 			continue
 		}
 		(*seen)[key] = true
-		if err := s.feishuSendText(s.sentryPushText(n)); err != nil {
-			log.Printf("哨兵推送失败 %s: %v", n, err)
-			delete(*seen, key) // 下轮重试
-			break
-		}
-		pushed++
-		// 配置 media=thumb 时再补一张首帧缩略图, 飞书里直接能看到画面
-		if strVal(c["media"]) == "thumb" && !s.carWriting() {
-			if tp, err := s.sentryThumb(n); err == nil {
-				if err := s.feishuSendImage(tp); err != nil {
-					log.Printf("哨兵缩略图推送失败 %s: %v", n, err)
-				}
-				os.Remove(tp)
+		var ev clips.Event
+		for _, x := range evs[e.cat] {
+			if x.Name == e.name {
+				ev = x
+				break
 			}
 		}
-		for _, ev := range sentry {
-			if ev.Name == n {
-				s.notifySaveLast(true, "哨兵事件 "+n+" 已推送飞书")
+		// 交互卡片 (缩略图+双列字段+查看录像深链); 失败回落文字
+		if err := s.feishuSendCard(s.eventCard(e.cat, ev, false)); err != nil {
+			log.Printf("哨兵卡片推送失败 %s: %v, 回落文字", key, err)
+			if err2 := s.feishuSendText(s.sentryPushText(e.name)); err2 != nil {
+				log.Printf("哨兵推送失败 %s: %v", key, err2)
+				delete(*seen, key) // 下轮重试
 				break
+			}
 		}
-		}
+		pushed++
+		s.notifySaveLast(true, "事件卡片已推送飞书 "+key)
 	}
 	if pushed > 0 {
 		s.savePushState(statePath, *seen)
@@ -145,7 +151,7 @@ func (s *Server) sentryPushText(name string) string {
 	fmt.Fprintf(&b, "时间：%s\n", ts)
 	fmt.Fprintf(&b, "事件：%s（六路已录制）\n", name)
 	if base := strings.TrimRight(strVal(c["public_url"]), "/"); base != "" {
-		fmt.Fprintf(&b, "查看：%s/#sentry\n", base)
+		fmt.Fprintf(&b, "查看：%s/?ev=SentryClips/%s\n", base, name)
 	}
 	return b.String()
 }

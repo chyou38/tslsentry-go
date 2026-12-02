@@ -762,6 +762,16 @@ func (s *Server) startExport(cat, name string, cams []string, files []string, wm
 		_ = os.WriteFile(filepath.Join(s.Cfg.LibDir, strings.TrimSuffix(fn, ".mp4")+".meta.json"), data, 0o644)
 		job.set("done", 100, "", fn)
 		if push {
+			loc := "位置未知"
+			for _, ev := range s.Scanner.Events(false)[cat] {
+				if ev.Name == name {
+					loc = locCN(ev.Meta)
+					break
+				}
+			}
+			if cerr := s.feishuSendCard(s.compositeCard(fn, cams, int(dur+0.5), si.Size(), loc, time.Now().Unix())); cerr != nil {
+				log.Printf("飞书合成卡片失败: %v", cerr)
+			}
 			link := ""
 			if base := strings.TrimRight(strVal(s.notifyLoad()["public_url"]), "/"); base != "" {
 				link = base + "/api/library/dl?f=" + url.QueryEscape(fn)

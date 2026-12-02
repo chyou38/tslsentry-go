@@ -535,7 +535,12 @@ func (s *Server) notifySaveLast(ok bool, msg string) {
 }
 
 func (s *Server) notifyTest(w http.ResponseWriter, r *http.Request) {
-	err := s.feishuSendText("TSL哨兵云 测试消息：" + time.Now().Format("2006-01-02 15:04:05"))
+	var err error
+	if evs := s.Scanner.Events(false)["SentryClips"]; len(evs) > 0 {
+		err = s.feishuSendCard(s.eventCard("SentryClips", evs[0], true))
+	} else {
+		err = s.feishuSendText("TSL哨兵云 测试消息：" + time.Now().Format("2006-01-02 15:04:05"))
+	}
 	if err != nil {
 		s.notifySaveLast(false, err.Error())
 		writeJSON(w, 200, map[string]any{"ok": false, "msg": err.Error()})
