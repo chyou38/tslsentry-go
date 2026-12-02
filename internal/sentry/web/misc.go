@@ -4,6 +4,7 @@ package web
 
 import (
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -64,6 +65,11 @@ func (s *Server) otaManifest() (map[string]any, string, error) {
 	if repo == "" {
 		repo = "chyou38/tslsentry-go"
 	}
+	// GitHub Contents API 最先：CDN 镜像按分支缓存, 刚发布的新版本会被旧缓存挡住;
+	// api.github.com 每次都是分支最新内容, 实测设备侧可直连(0.6s)。
+	if m, ok := fetchGitHubAPIManifest(repo, branch); ok {
+		return m, "api.github.com/" + repo + "@" + branch, nil
+	}
 	srcs := []string{
 		"https://ghfast.top/https://raw.githubusercontent.com/" + repo + "/" + branch + "/version.json",
 		"https://fastly.jsdelivr.net/gh/" + repo + "@" + branch + "/version.json",
@@ -100,6 +106,49 @@ func (s *Server) otaManifest() (map[string]any, string, error) {
 		lastErr = fmt.Errorf("没有可用的更新源")
 	}
 	return nil, "", lastErr
+}
+
+// fetchGitHubAPIManifest 读 Contents API 的 base64 内容, 避免分支 CDN 缓存滞后。
+func fetchGitHubAPIManifest(repo, branch string) (map[string]any, bool) {
+	u := "https://api.github.com/repos/" + repo + "/contents/version.json?ref=" + url.QueryEscape(branch)
+	req, err := http.NewRequest(http.MethodGet, u, nil)
+	if err != nil {
+		return nil, false
+	}
+	req.Header.Set("Accept", "application/vnd.github.raw")
+	req.Header.Set("User-Agent", "tslsentry-ota")
+	resp, err := (&http.Client{Timeout: 6 * time.Second}).Do(req)
+	if err != nil {
+		return nil, false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return nil, false
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil || len(data) == 0 {
+		return nil, false
+	}
+	// Accept: raw 正常直接给文本; 若返回的是 JSON 包装则解 base64。
+	var wrap struct {
+		Content  string `json:"content"`
+		Encoding string `json:"encoding"`
+	}
+	if json.Unmarshal(data, &wrap) == nil && wrap.Content != "" && wrap.Encoding == "base64" {
+		raw, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(wrap.Content, "\n", ""))
+		if err != nil {
+			return nil, false
+		}
+		data = raw
+	}
+	var m map[string]any
+	if err := json.Unmarshal(data, &m); err != nil {
+		return nil, false
+	}
+	if strVal(m["version"]) == "" {
+		return nil, false
+	}
+	return m, true
 }
 
 func (s *Server) otaCheck(w http.ResponseWriter, r *http.Request) {
