@@ -380,7 +380,6 @@
       <button id="area-usb" class="stab active" style="flex:1" onclick="switchArea('usb')"><svg class="ic"><use href="#i-usb"/></svg>车机U盘</button>
       <button id="area-archive" class="stab" style="flex:1" onclick="switchArea('archive')"><svg class="ic"><use href="#i-archive"/></svg>数据盘</button>
     </div>
-    <div id="usb-status" style="display:none"></div>
     <div id="drivelock-panel" class="pwwrap" style="margin-bottom:10px">
       <div class="arc-clean-head"><b>车机U盘 / 性能开关</b><span class="ust-pill" id="drivelock-state">…</span></div>
       <label class="dlk"><input id="drivelock-on" type="checkbox" onchange="saveDriveLock()"><span>行车中锁定虚拟U盘</span></label>
@@ -466,34 +465,6 @@
       <div class="storrow"><span class="storlab">其中·缩略图</span><span class="storval" id="pwthumb">读取中…</span></div>
       <div class="storbar"><i id="pwthumbbar"></i></div>
       <div class="hint">数据盘为唯一存储：虚拟U盘镜像、作品、快照与派生缓存都在其上；不做预缓冲与缓存自动清理。</div>
-    </div>
-    <div id="dir-nav" style="display:none">
-      <div style="display:flex;gap:8px;margin-bottom:10px">
-        <input id="dest-dir" placeholder="/" style="flex:1;background:#161c22;border:1px solid #3a4652;border-radius:8px;color:#e8eaed;padding:8px 10px;font-size:12px;outline:none">
-        <button onclick="goDir(document.getElementById('dest-dir').value)" style="background:#e8443f;border:none;color:#fff;border-radius:8px;padding:0 14px;font-size:12px;cursor:pointer">跳转</button>
-      </div>
-      <div id="crumb" style="font-size:12px;color:#5ea9ff;margin-bottom:8px;line-height:1.8"></div>
-      <label class="upbtn" id="upbtn">＋ 上传文件到当前目录 (任意类型, ≤100MB)<input type="file" id="anyfile-file" hidden></label>
-      <div id="fm-bar" class="fm-bar">
-        <div class="row" style="justify-content:space-between;margin-bottom:8px">
-          <label class="row" style="cursor:pointer;font-size:12.5px;gap:6px">
-            <input type="checkbox" id="fm-all" style="width:17px;height:17px;accent-color:var(--accent);cursor:pointer" onchange="fmAll(this.checked)"> 全选
-          </label>
-          <span class="fm-count" id="fm-count">已选 0 项</span>
-        </div>
-        <div class="row">
-          <button class="fm-danger" onclick="fmOp('delete')"><svg class="ic"><use href="#i-trash"/></svg>删除</button>
-          <button onclick="fmOp('move')"><svg class="ic"><use href="#i-move"/></svg>移动</button>
-          <button onclick="fmOp('copy')"><svg class="ic"><use href="#i-copy"/></svg>复制</button>
-          <button onclick="fmOp('rename')"><svg class="ic"><use href="#i-pen"/></svg>重命名</button>
-        </div>
-        <div class="row" id="fm-dest" style="display:none;margin-top:8px">
-          <input class="fm-dest-input" id="fm-dest-input" placeholder="目标目录">
-          <button class="fm-go" onclick="fmDestGo()">执行</button>
-          <button onclick="fmDestCancel()">取消</button>
-        </div>
-      </div>
-      <div id="file-list"></div>
     </div>
   </div>
   <div id="tab-notify" style="display:none">

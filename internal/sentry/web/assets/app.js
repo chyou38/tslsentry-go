@@ -6504,6 +6504,7 @@ function fmUpdate() {
   const all = document.getElementById('fm-all');
   const boxes = Array.from(document.querySelectorAll('#file-list .fm-chk'));
   const on = boxes.filter(b => b.checked).length;
+  if (!all) return;
   all.checked = boxes.length > 0 && on === boxes.length;
   all.indeterminate = on > 0 && on < boxes.length;
 }
@@ -6713,8 +6714,7 @@ async function refreshStorage() {
   if (req !== storageReq) return;
   if (!j.ok) { st.textContent = j.msg || '存储状态读取失败'; return; }
   storageData = j;
-  const usbStrip = document.getElementById('usb-status');
-  if (usbStrip) usbStrip.innerHTML = usbStatusHtml(!!j.attached, '');
+  /* 自愈状态条已移除，USB 页只保留存储/性能面板 */
   const linked = j.host_connected === true;
   const config = j.img_configured === true;
   const summary = document.getElementById('storage-summary');
@@ -6768,6 +6768,7 @@ async function refreshStorage() {
 }
 /* 自愈狗轻量状态: USB 页打开时 2s 轮询，不重复枚举磁盘 */
 async function refreshUsbGuard() {
+  if (!document.getElementById('usb-status')) return;   /* 状态条已下线 */
   try {
     const j = await (await fetch('/api/usb/guard', {cache:'no-store'})).json();
     if (!j.ok) return;
@@ -7069,7 +7070,6 @@ function switchArea(a) {
     pollDataDisk();   /* 数据盘: 刷新占用 */
   }
   curDir = a === 'usb' ? '' : '/archive/files';
-  refreshFiles();
 }
 function usbGuardText(g) {
   const s = (g && g.state) || '';
@@ -7129,14 +7129,10 @@ async function usbAttach() {
   const r = await fetch('/api/usb/attach', { method: 'POST' });
   const j = await r.json();
   toast(j.ok ? '✅ 已连接车机U盘' : '❌ ' + j.msg);
-  curDir = '';
-  refreshFiles();
 }
 async function usbDetach() {
   const j = await (await fetch('/api/usb/detach', { method: 'POST' })).json();
   toast(j.ok ? '✅ ' + t('已恢复车机导出') : '❌ ' + t(j.msg));
-  document.getElementById('dir-nav').style.display = 'none';
-  refreshFiles();
 }
 /* 行车锁: 车机写入(行车中)禁止读虚拟U盘镜像; 缓存/缩略图/预缓冲后台仍让路 */
 let DRIVE_LOCK_STATE = {on: true, locked: false, car_writing: false};
@@ -7215,6 +7211,8 @@ function goDir(d) {
   }
 }
 async function refreshFiles(dir) {
+  /* 网页内文件管理（上传/删除/移动/复制/重命名）已整体下线，界面无入口，这里直接跳过 */
+  if (!document.getElementById('dir-nav')) return;
   if (dir !== undefined) curDir = dir;
   fmSel.clear();
   fmDestCancel();
@@ -7315,7 +7313,8 @@ async function delFile(p) {
   await fetch(url + encodeURIComponent(p), { method: 'DELETE' });
   toast('已删除'); refreshFiles();
 }
-document.getElementById('anyfile-file').onchange = async function () {
+const anyfileEl = document.getElementById('anyfile-file');
+if (anyfileEl) anyfileEl.onchange = async function () {
   const url = area === 'usb' ? '/api/upload/usb' : '/api/upload/file';
   const j = await uploadFile(this, url, { path: area === 'usb' ? curDir : curDir });
   if (j && j.ok) refreshFiles();
