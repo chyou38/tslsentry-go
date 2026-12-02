@@ -46,7 +46,7 @@ import (
 var assets embed.FS
 
 // Version 由 -ldflags 注入；开发构建显示 dev。
-var Version = "3.2.279"
+var Version = "3.2.280"
 
 // Server 持有配置、扫描器与合成器。
 type Server struct {
@@ -1294,7 +1294,6 @@ func netStatusBasic() map[string]any {
 		"ap": map[string]any{"mode": "0", "ssid": "", "psk": "", "band": "auto",
 			"ch_mode": "auto", "ch_manual": 0, "channel": 0, "up": false, "clients": 0, "hw_mode": ""},
 		"bt":  map[string]any{"powered": false, "discoverable": false, "name": "", "devices": []any{}, "pan": map[string]any{}},
-		"usb": map[string]any{"mode": "rndis", "enabled": true, "current": ""},
 	}
 }
 
