@@ -1,5 +1,9 @@
 {
   "app": "TSL哨兵云",
-  "version": "3.2.263",
-  "component": "sy910-go"
+  "version": "3.2.264",
+  "component": "sy910-go",
+  "date": "2026-12-02",
+  "notes": [
+    "OTA 发布源切到 chyou38/tslsentry-go：main=稳定版、beta=测试版"
+  ]
 }

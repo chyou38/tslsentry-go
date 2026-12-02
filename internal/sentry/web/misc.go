@@ -59,7 +59,7 @@ func (s *Server) otaManifest() (map[string]any, string, error) {
 	branch := s.otaBranch()
 	repo := os.Getenv("TSF_OTA_REPO")
 	if repo == "" {
-		repo = "chyou38/sy910-tslyun"
+		repo = "chyou38/tslsentry-go"
 	}
 	srcs := []string{
 		"https://ghfast.top/https://raw.githubusercontent.com/" + repo + "/" + branch + "/version.json",
