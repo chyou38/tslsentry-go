@@ -1,9 +1,10 @@
 {
   "app": "TSL哨兵云",
-  "version": "3.2.266",
+  "version": "3.2.267",
   "component": "sy910-go",
   "date": "2026-12-02",
   "notes": [
+    "OTA 自更新回归验证：验证 API 清单→Release 资产→sha256→原子替换全链路",
     "OTA 清单优先走 GitHub Contents API，刚发布的新版本不再被分支 CDN 缓存挡住",
     "OTA 支持一键自更新：下载 Release 资产 tslsentryd-arm64，校验 sha256/ELF 后原子替换并重启，失败不动原文件，保留 .prev 可回滚",
     "OTA 发布源：main=稳定版、beta=测试版；发布只需打 tag 并挂同名二进制资产"
