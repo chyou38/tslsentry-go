@@ -412,33 +412,50 @@ func layoutFor(n int) string {
 	}
 }
 
-func (s *Server) buildExport(inputs []string, out string, q string, wm bool, job *exportJob) error {
+func (s *Server) buildExport(inputs []string, out string, q string, wm bool, job *exportJob, cat, name string) error {
 	if len(inputs) == 0 {
 		return fmt.Errorf("没有可导出的片段")
 	}
-	// 水印: 设备上的 ffmpeg 都没有 drawtext(static 版没编 freetype),
-	// 改为 Go 把水印渲染成 PNG, 先硬编出无水印片再 overlay 叠图烧进去。
+	// 水印: 设备 ffmpeg 无 drawtext, 先出无水印片再烧遥测 ASS 字幕 (旧 Python 同款行车信息条);
+	// ASS 烧录失败才回退静态 PNG 叠图 (事件时间+地点)。
 	if wm {
-		png, err := s.watermarkPNG("TSL哨兵云 " + time.Now().Format("2006-01-02 15:04:05"))
-		if err != nil {
-			return err
-		}
-		defer os.Remove(png)
+		frames, t0, meta := s.exportTel(cat, name, inputs)
+		loc := wmLoc(meta)
+		tmp := out + ".nowm.mp4"
+		built := false
 		if bin, ok := s.exportHW(); ok {
-			tmp := out + ".nowm.mp4"
 			if err := s.buildExportHW(bin, inputs, tmp, q, job); err == nil {
-				err2 := s.burnWM(tmp, out, png, job)
-				_ = os.Remove(tmp)
-				if err2 == nil {
-					return nil
-				}
-				log.Printf("水印叠图失败, 回退 CPU: %v", err2)
+				built = true
 			} else {
 				log.Printf("硬编导出失败, 回退 CPU: %v", err)
 				_ = os.Remove(tmp)
 			}
 		}
-		return s.buildExportCPU(inputs, out, q, true, job)
+		if !built {
+			if err := s.buildExportCPU(inputs, tmp, q, false, job); err != nil {
+				_ = os.Remove(tmp)
+				return err
+			}
+		}
+		if err := s.burnWMTelemetry(tmp, out, frames, t0, loc, job); err == nil {
+			_ = os.Remove(tmp)
+			return nil
+		} else {
+			log.Printf("遥测水印烧录失败, 回退静态水印: %v", err)
+		}
+		ds := "TSL哨兵云"
+		if !t0.IsZero() {
+			ds = t0.Format("2006-01-02 15:04:05")
+		}
+		png, err := s.watermarkPNG(ds + " " + loc)
+		if err != nil {
+			_ = os.Remove(tmp)
+			return err
+		}
+		err = s.burnWM(tmp, out, png, job)
+		os.Remove(png)
+		os.Remove(tmp)
+		return err
 	}
 	// 无水印优先 VPU：硬解 + RGA 缩放 + 硬编，
 	// 实测十倍速于软解软编（10 秒内容 4 秒 vs 18 秒）。
@@ -612,9 +629,10 @@ func (s *Server) buildExportCPU(inputs []string, out string, q string, wm bool, 
 		args = append(args, "-i", p)
 	}
 	var fc []string
+	ew := (w / 2) &^ 1 // yuv420p 要求偶数宽, 480p 半宽 427 必须取 426
 	for i := range inputs {
 		if w > 0 {
-			fc = append(fc, fmt.Sprintf("[%d:v]scale=%d:-2,setsar=1[v%d]", i, w/2, i))
+			fc = append(fc, fmt.Sprintf("[%d:v]scale=%d:-2,setsar=1[v%d]", i, ew, i))
 		} else {
 			fc = append(fc, fmt.Sprintf("[%d:v]scale=480:270,setsar=1[v%d]", i, i))
 		}
@@ -681,8 +699,12 @@ func (s *Server) runFFmpeg(args []string, job *exportJob, totalSec float64) erro
 }
 
 func (s *Server) runFFmpegWith(bin string, args []string, job *exportJob, totalSec float64) error {
+	return s.runFFmpegEnv(bin, args, job, totalSec, nil)
+}
+
+func (s *Server) runFFmpegEnv(bin string, args []string, job *exportJob, totalSec float64, extra []string) error {
 	cmd := exec.Command(bin, args...)
-	cmd.Env = os.Environ()
+	cmd.Env = append(os.Environ(), extra...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
@@ -751,7 +773,7 @@ func (s *Server) startExport(cat, name string, cams []string, files []string, wm
 		}
 		out := filepath.Join(s.Cfg.LibDir, fn)
 		dur := ffprobeDur(s.Cfg.FFprobe, inputs)
-		if err := s.buildExport(inputs, out, q, wm, job); err != nil {
+		if err := s.buildExport(inputs, out, q, wm, job, cat, name); err != nil {
 			job.set("error", 0, err.Error(), "")
 			return
 		}
@@ -922,7 +944,7 @@ func (s *Server) exportStream(w http.ResponseWriter, r *http.Request) {
 	}
 	tmp.Close()
 	defer os.Remove(tmp.Name())
-	if err := s.buildExport(inputs, tmp.Name(), q, false, nil); err != nil {
+	if err := s.buildExport(inputs, tmp.Name(), q, false, nil, cat, name); err != nil {
 		writeJSON(w, 500, map[string]any{"ok": false, "msg": err.Error()})
 		return
 	}
