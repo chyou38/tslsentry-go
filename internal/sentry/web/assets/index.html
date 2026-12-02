@@ -1,0 +1,830 @@
+<!DOCTYPE html>
+<html lang="zh"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>TSL哨兵云</title>
+<meta name="theme-color" content="#0d1219">
+<meta name="application-name" content="TSL哨兵云">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="TSL哨兵云">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<script>if('serviceWorker' in navigator){navigator.serviceWorker.register('/sw.js').catch(function(){});}</script>
+<link rel="stylesheet" href="/s.css"><script>
+/* 版本自检: 服务端升级后, 若当前页面仍是旧版本就自动重载 (看片时不打断, 最多 2 次防死循环) */
+(function () {
+  var MY = "__APP_VER__";
+  function chk() {
+    if (document.querySelector('.player.open')) return;
+    var k = 'tsf_ver_chk', o = {};
+    try { o = JSON.parse(sessionStorage.getItem(k) || '{}') || {}; } catch (e) { o = {}; }
+    if (!o.t || Date.now() - o.t > 600000) o = { t: Date.now(), n: 0 };
+    if ((o.n || 0) >= 2) return;
+    fetch('/api/ver?t=' + Date.now(), { cache: 'no-store', credentials: 'same-origin' })
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        if (j && j.v && j.v !== MY) {
+          o.n = (o.n || 0) + 1;
+          try { sessionStorage.setItem(k, JSON.stringify(o)); } catch (e) {}
+          location.reload();
+        }
+      }).catch(function () {});
+  }
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) setTimeout(chk, 300); });
+  window.addEventListener('load', function () { setTimeout(chk, 1200); });
+})();
+</script></head><body>
+<!-- 内联 SVG 图标: 单文件自包含, 不引外链/字体; 线宽与颜色跟 currentColor 走,
+     4 套界面风格 + 深浅色自动适配 (emoji 会随系统渲染成彩色卡通, 跟 UI 不搭) -->
+<svg id="isprite" aria-hidden="true" focusable="false" style="position:absolute;width:0;height:0;overflow:hidden"><defs>
+<symbol id="i-car" viewBox="0 0 24 24"><path d="M4.2 16.2h1.7m5.4 0h5.4m3.4 0h1.7"/><path d="M4.2 16.2v-2.6l4-1.7 2.6-2.9h4.4l2.6 2.9 4 1.7v2.6"/><circle cx="7.6" cy="16.3" r="1.7"/><circle cx="16.4" cy="16.3" r="1.7"/></symbol>
+<symbol id="i-usb" viewBox="0 0 24 24"><rect x="3.4" y="7.4" width="17.2" height="9.2" rx="2"/><circle cx="16.4" cy="12" r="1.35"/><path d="M6.8 10.4h4.8"/></symbol>
+<symbol id="i-theme" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.6"/><path d="M12 3.4a8.6 8.6 0 0 1 0 17.2z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.6v2.3M12 19.1v2.3M2.6 12h2.3M19.1 12h2.3M5.4 5.4l1.6 1.6M17 17l1.6 1.6M18.6 5.4 17 7M7 17l-1.6 1.6"/></symbol>
+<symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.4 13.7A8.4 8.4 0 1 1 10.3 3.6a6.7 6.7 0 0 0 10.1 10.1z"/></symbol>
+<symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.1"/><path d="M19.1 14.9a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 8.9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></symbol>
+<symbol id="i-folder" viewBox="0 0 24 24"><path d="M21 18.5V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9l-.8-1.2A2 2 0 0 0 6.9 3H5a2 2 0 0 0-2 2v13.5a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2z"/></symbol>
+<symbol id="i-volume" viewBox="0 0 24 24"><path d="M11.2 5.2 6.6 8.9H4.2a1 1 0 0 0-1 1v4.2a1 1 0 0 0 1 1h2.4l4.6 3.7z"/><path d="M15.2 9a4.2 4.2 0 0 1 0 6"/><path d="M17.8 6.4a7.8 7.8 0 0 1 0 11.2"/></symbol>
+<symbol id="i-brush" viewBox="0 0 24 24"><path d="M14.4 4.6 19.4 9.6 9.2 19.8H4.2v-5z"/><path d="M12.4 6.6 17.4 11.6"/></symbol>
+<symbol id="i-bell" viewBox="0 0 24 24"><path d="M18.2 8.8a6.2 6.2 0 1 0-12.4 0c0 4.9-2 6.4-2 6.4h16.4s-2-1.5-2-6.4"/><path d="M13.8 18.8a2.1 2.1 0 0 1-3.6 0"/></symbol>
+<symbol id="i-key" viewBox="0 0 24 24"><circle cx="7.8" cy="15.8" r="3.6"/><path d="M10.4 13.2 20 3.6"/><path d="M17.2 6.4 19.6 8.8"/><path d="M14.6 9 17 11.4"/></symbol>
+<symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.6"/><path d="M3.4 12h17.2"/><path d="M12 3.4c2.5 2.6 3.6 5.5 3.6 8.6S14.5 18 12 20.6C9.5 18 8.4 15.1 8.4 12S9.5 6 12 3.4z"/></symbol>
+<symbol id="i-image" viewBox="0 0 24 24"><rect x="3.4" y="4.4" width="17.2" height="15.2" rx="2"/><circle cx="8.6" cy="9.4" r="1.5"/><path d="m4.2 17.4 4.9-4.6a2 2 0 0 1 2.7 0l3.1 2.9 2-1.9a2 2 0 0 1 2.7 0l2.2 2.1"/></symbol>
+<symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20.2 4.2v5h-5"/></symbol>
+<symbol id="i-archive" viewBox="0 0 24 24"><rect x="3.4" y="4.2" width="17.2" height="4.2" rx="1"/><path d="M5.2 8.4v9.2a2 2 0 0 0 2 2h9.6a2 2 0 0 0 2-2V8.4"/><path d="M10.2 12.4h3.6"/></symbol>
+<symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.4 7h15.2"/><path d="M9.6 7V5.3A1.3 1.3 0 0 1 10.9 4h2.2a1.3 1.3 0 0 1 1.3 1.3V7"/><path d="M6.4 7v11.7A1.6 1.6 0 0 0 8 20.3h8a1.6 1.6 0 0 0 1.6-1.6V7"/><path d="M10.4 10.8v6M13.6 10.8v6"/></symbol>
+<symbol id="i-move" viewBox="0 0 24 24"><path d="M3.8 12h12.4"/><path d="m12.4 8 4.2 4-4.2 4"/><path d="M20.4 4.6v14.8"/></symbol>
+<symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.8" y="8.8" width="11.4" height="11.4" rx="2"/><path d="M15.2 5.6A1.6 1.6 0 0 0 13.6 4H5.6A1.6 1.6 0 0 0 4 5.6v8a1.6 1.6 0 0 0 1.6 1.6"/></symbol>
+<symbol id="i-pen" viewBox="0 0 24 24"><path d="m4 20 4.6-1.1L19 8.5a2.1 2.1 0 0 0-3-3L5.6 16z"/><path d="m14.5 5.5 4 4"/></symbol>
+<symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.6 12S6.1 5.6 12 5.6 21.4 12 21.4 12 17.9 18.4 12 18.4 2.6 12 2.6 12z"/><circle cx="12" cy="12" r="2.9"/></symbol>
+<symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M4 4.2 20 20"/><path d="M9.7 5.9A9.4 9.4 0 0 1 12 5.6c5.9 0 9.4 6.4 9.4 6.4a17 17 0 0 1-2.5 3.4"/><path d="M6.4 7.3A16.6 16.6 0 0 0 2.6 12S6.1 18.4 12 18.4c1.3 0 2.5-.28 3.6-.76"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></symbol>
+<symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3.8v11.4"/><path d="m7.4 10.8 4.6 4.6 4.6-4.6"/><path d="M4.4 20h15.2"/></symbol>
+<symbol id="i-link" viewBox="0 0 24 24"><path d="M9.6 14.4a4.2 4.2 0 0 0 6 0l2.6-2.6a4.2 4.2 0 0 0-6-6l-1.5 1.5"/><path d="M14.4 9.6a4.2 4.2 0 0 0-6 0L5.8 12.2a4.2 4.2 0 0 0 6 6l1.5-1.5"/></symbol>
+<symbol id="i-brand" viewBox="0 0 24 24"><path d="M12 3.6l2.35 4.05 4.55.7-3.3 3.2.8 4.55L12 13.95 7.6 16.1l.8-4.55-3.3-3.2 4.55-.7z"/></symbol>
+</defs></svg>
+<header><h1><img class="blogo" id="blogo" src="/api/brand/logo" alt=""><span id="bname">TSL哨兵云</span></h1><span class="sub" id="stat"></span>
+<span id="live" title="车机在线只读同步状态" style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);background:var(--panel2);border:1px solid var(--line);border-radius:14px;padding:4px 10px;white-space:nowrap"><span id="livedot" style="width:7px;height:7px;border-radius:50%;background:#5f6b76"></span><span id="livetxt">同步状态</span></span>
+<nav class="tabs" id="tabs"></nav><button id="libbtn" title="我的作品" onclick="openLib()"><svg class="ic"><use href="#i-folder"/></svg></button><button id="theme" title="主题: 自动/浅色/深色" onclick="cycleTheme()"><svg class="ic"><use href="#i-theme"/></svg></button><button id="gear" title="设置"><svg class="ic"><use href="#i-gear"/></svg></button></header>
+<!-- 存储与系统状态卡已移入 个性化→设置→更新上方 (常驻展开) -->
+<div class="ovplay" id="ovplay">
+  <div class="ovtop">
+    <button class="ovback" id="ovback" onclick="closeOvFull()">‹ 返回</button>
+    <span class="ovk" id="ovcat">哨兵总览</span>
+    <span class="ovt" id="ovt">最新记录</span>
+    <span class="ovb" id="ovb"></span>
+    <button class="ovqtop" id="ovq" onclick="ovCycleQ()" title="切换播放画质">360p</button>
+  </div>
+  <div class="ovstage" id="ovstage">
+    <div class="ovgrid" id="ovgrid"></div>
+    <div class="ovmask hide" id="ovmask"><b></b><span id="ovst"></span></div>
+  </div>
+  <div class="ovbar">
+    <button class="pp" id="ovpp" onclick="ovPlayToggle()">▶</button>
+    <input type="range" id="ovseek" min="0" max="1000" value="0" oninput="ovSeek(this.value)">
+    <span class="t" id="ovcur">00:00</span>
+    <button class="spd" id="ovspd" onclick="ovRate()" title="点击切换 1x / 2x / 0.5x">1x</button>
+    <button class="qbtn" onclick="ovFull()">全屏</button>
+  </div>
+  <div class="ovtools">
+    <button onclick="ovSkip(-2)">◀ -2s</button>
+    <button onclick="ovSkip(2)">+2s ▶</button>
+    <button id="ovbrt" onclick="ovBright()">提亮</button>
+    <button onclick="ovShot()">截屏</button>
+    <button class="camon" id="ovall" onclick="ovCam('all')">六路全景</button>
+    <button class="camon" id="ovquad" onclick="ovCam('quad')">四路全景</button>
+  </div>
+  <div class="ovcams" id="ovcams"></div>
+  <div class="ovinfo" id="ovinfo" style="display:none">
+    <div class="oi-sec">视频详情</div>
+    <div class="oi-rows" id="oi-rows"></div>
+    <div class="oi-sec">遥测数据</div>
+    <div class="oi-rows" id="oi-tel"><div class="oi-empty">该片段没有行车数据</div></div>
+  </div>
+  <div class="ovclips hide" id="ovclips"></div>
+</div>
+<nav class="filters" id="filters"></nav>
+<nav class="filters" id="dfilters"></nav>
+<input type="date" id="dpick" class="dpick" onchange="if(this.value) setDate(this.value)">
+<div class="grid-wrap" id="grid"></div>
+<div class="empty" id="empty" style="display:none"><div class="big">📹</div>
+<div>暂无缓存视频<br><small style="font-size:12px">车机录制后, 缓存同步任务会自动把视频收进来 (镜像需连续空闲3分钟)</small></div></div>
+
+<div class="player" id="player">
+  <div class="ptop">
+    <button class="pback" onclick="closePlayer()">‹ 返回</button>
+    <span class="ptitle" id="ptitle"></span>
+    <button class="pdl" onclick="shareEvent()" title="复制这条记录的链接, 发给别人直接打开" style="font-size:12.5px">分享</button>
+    <button class="pdl" onclick="openExport()" title="导出/保存视频" style="font-size:12.5px">导出</button>
+  </div>
+  <div class="pscroll">
+    <div class="tpanel" id="tpanel">
+        <div class="tp-rows" id="tp-rows" hidden></div>
+        <div class="tp-hud">
+          <span id="tp-date" hidden></span>
+          <span class="tp-tag" id="tp-tag"></span>
+          <span class="tp-item tp-drive">
+            <span class="tp-val"><span class="tp-gear" id="tp-gear">D</span></span>
+            <span class="tp-labs"><span class="tp-lab" id="tp-gearlab">档位·前进</span></span>
+          </span>
+          <span class="tp-item tp-drive">
+            <span class="tp-val"><span class="tp-c st" id="tp-st" title="方向盘角度"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.6"/><path d="M3.2 10.5h6M14.8 10.5h6M12 14.6V21"/></svg></span></span>
+            <span class="tp-labs"><span class="tp-lab" id="tp-stlab">方向盘 0°</span></span>
+          </span>
+          <span class="tp-item tp-drive">
+            <span class="tp-val">
+              <span class="tp-sig" id="tp-bl" title="左转向灯"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.6 4.4 6.8 12l8.8 7.6z" fill="currentColor"/></svg></span>
+              <span class="tp-spd" id="tp-spd">0</span>
+              <span class="tp-sig" id="tp-br" title="右转向灯"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.4 4.4 17.2 12l-8.8 7.6z" fill="currentColor"/></svg></span>
+            </span>
+            <span class="tp-labs"><span class="tp-lab tp-unit">km/h</span><span class="tp-lab" id="tp-ap">手动</span></span>
+          </span>
+          <span class="tp-item tp-drive">
+            <span class="tp-val"><span class="tp-c brk" id="tp-brk" title="刹车 (数据源只有踩下/未踩, 无踏板开度)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="10.2"/><circle cx="12" cy="12" r="3.4"/><path d="M19.2 4.8l2.2-2.2"/></svg></span></span>
+            <span class="tp-labs"><span class="tp-lab">刹车</span></span>
+          </span>
+          <span class="tp-item tp-drive">
+            <span class="tp-val"><span class="tp-c thr" id="tp-thr" title="电门"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><circle cx="12" cy="12" r="10.2"/><path d="M10.1 6.2h3.8a1.3 1.3 0 0 1 1.29 1.47l-.99 8.1a1.35 1.35 0 0 1-1.34 1.18h-1.72a1.35 1.35 0 0 1-1.34-1.18l-.99-8.1A1.3 1.3 0 0 1 10.1 6.2z"/><path d="M9.6 14.2h4.8"/></svg></span></span>
+            <span class="tp-labs"><span class="tp-lab">电门 <b id="tp-thr-n">0%</b></span></span>
+          </span>
+          <span class="tp-item tp-place">
+            <span class="tp-val"><span class="tp-lab2"><i>事件地点</i><span id="tp-loc"></span></span></span>
+            <span class="tp-labs"><span class="tp-lab2"><i>事件坐标</i><span id="tp-coord">—</span></span></span>
+          </span>
+          <button class="tp-fold" id="tp-fold" hidden></button>
+        </div>
+    </div>
+    <div class="vwrap">
+      <div class="startmask" id="startmask"><span class="smpill">▶ 轻触播放</span></div>
+      <div class="vgrid" id="vgrid"></div>
+    </div>
+    <div class="cambar" id="cambar"></div>
+    <div class="infocard" id="infocard">
+      <div class="ic-top"><span class="ic-time" id="ic-time">—</span><span class="ic-badge" id="ic-cat">—</span></div>
+      <div class="ic-mid"><span class="ic-big" id="ic-big">—</span><span class="ic-sub" id="ic-sub"></span></div>
+      <div class="clipbar" id="clipbar"></div>
+      <button class="ic-fold" id="ic-fold" onclick="toggleDetail()">收起详细数据 ⌃</button>
+      <div class="ic-rows" id="ic-rows"></div>
+    </div>
+  </div>
+  <div class="pbar">
+    <button class="pp" id="ppbtn" onclick="togglePlay()">⏸</button>
+    <input type="range" id="seek" min="0" max="1000" value="0">
+    <span class="t" id="ptime">00:00</span>
+    <button class="spd" id="spdbtn" onclick="cycleSpeed()">1x</button>
+    <div class="qsel" id="qsel"></div>
+    <div class="qhint" id="qhint"></div>
+  </div>
+</div>
+
+<div class="expp" id="expp">
+  <div class="expt">选择要导出的画面<button class="x" onclick="closeExport()">✕</button></div>
+  <div id="expchks"></div>
+  <div class="expitem" style="border-top:1px solid var(--line2);margin-top:6px;flex-direction:column;align-items:stretch;gap:6px">
+    <span style="color:#c6cdd4;cursor:default">片段（勾选要导出/合成的分钟）</span>
+    <div id="expsegs" class="shsegs" style="margin:2px 0 0"></div>
+  </div>
+  <label class="expitem" id="expwm-row" style="border-top:1px solid var(--line2);margin-top:6px;align-items:flex-start">
+    <input type="checkbox" id="expwm" style="margin-top:2px">
+    <span style="line-height:1.45">叠加行车信息水印<small style="display:block;color:#7d8894;font-size:11px;margin-top:2px">半透明单行: 时间/位置/车速/挡位/油门/刹车, 基本不挡画面</small></span>
+  </label>
+  <div class="expitem" id="expfont-row" style="border-top:1px solid var(--line2);margin-top:6px;flex-direction:column;align-items:stretch;gap:7px">
+    <span id="expfont-txt" style="font-size:12px;line-height:1.5;color:#7d8894">水印字体: 检查中…</span>
+    <div id="expfont-btns" style="display:none;gap:8px">
+      <button class="mini" id="expfont-btn" onclick="installFont()">安装字体</button>
+      <button class="mini" id="expfont-up" onclick="document.getElementById('fontfile').click()">上传字体</button>
+    </div>
+    <input type="file" id="fontfile" accept=".ttf,.otf,.ttc" style="display:none" onchange="uploadFont(this)">
+  </div>
+  <div class="expitem" id="expq-row" style="border-top:1px solid var(--line2);margin-top:6px">
+    <span style="flex:0 0 auto;color:#c6cdd4;cursor:default">下载清晰度</span>
+    <div class="qsel" id="expq" style="flex:1;display:flex;justify-content:flex-end"></div>
+  </div>
+  <div class="expr">
+    <button class="mini" onclick="expChk(true)">全选</button>
+    <button class="mini" onclick="expChk(false)">清空</button>
+    <button class="mini" onclick="doExportZip()">打包zip</button>
+    <button class="mini" onclick="doPushFeishu()">推送飞书</button>
+    <button class="mini primary" onclick="doExport()">合成视频</button>
+  </div>
+  <div class="hint" style="margin-top:8px;margin-bottom:0">单选取原文件直接下载(加水印时走本机合成)；多选合成一个多画面视频。下载/打包按所选清晰度导出(首次需等转码)。「推送飞书」按所选画面+水印合成后发到你的飞书私聊 (需已配置推送, 首次合成约1-3分钟)。</div>
+</div>
+
+<div class="mask" id="mask" onclick="closePanel()"></div>
+
+<div class="livep" id="livep">
+  <div class="lvtop">
+    <span class="lvtitle">📡 准实时浏览 <small style="color:#7d8894;font-weight:400">延时约 1~2 分钟</small></span>
+    <button class="lvmode" id="lv-mode" onclick="lvToggleMode(event)">服务端合成</button>
+    <span class="lvstatus" id="lv-status"></span>
+  </div>
+  <div class="lvbody">
+    <div class="lvmeta"><span id="lv-name">—</span>
+      <button class="lvqbtn" id="lv-q" onclick="lvCycleQ()" title="点击切换画质: 360p → 480p → 720p → 原画">360p</button>
+      <button class="lvqbtn" onclick="lvFull()" title="全屏播放">全屏</button>
+    </div>
+    <div class="lvstage" id="lvstage">
+      <video id="lv-video" playsinline muted></video>
+      <div class="lvcover"><img class="lvcoverbg" id="lvcoverbg" alt=""></div>
+      <button class="lvbig" id="lv-big" onclick="lvBigPlay(event)" title="播放">▶</button>
+    </div>
+    <div class="lvgrid" id="lv-grid"></div>
+    <div class="ovbar lvbar" id="lvbar">
+      <button class="pp" id="lvpp" onclick="lvPlayToggle()" title="播放/暂停">▶</button>
+      <input type="range" id="lvseek" min="0" max="1000" value="0" oninput="lvSeek(this.value)" title="进度">
+      <span class="t" id="lvcur">00:00</span>
+      <button class="spd" id="lvspd" onclick="lvRate()" title="倍速">1x</button>
+      <button class="qbtn" onclick="lvFull()" title="退出全屏">全屏</button>
+    </div>
+    <div class="lvrow" id="lv-cams"></div>
+    <div class="lvrow">
+      <span style="font-size:13px;color:var(--muted)">刷新检查</span>
+      <select id="lv-iv" onchange="liveRestart()">
+        <option value="15">15 秒</option>
+        <option value="30">30 秒</option>
+        <option value="60">1 分钟</option>
+        <option value="0">仅手动</option>
+      </select>
+      <button class="lvbtn" onclick="liveTick()">检查更新</button>
+    </div>
+  </div>
+</div>
+<div class="panel" id="panel">
+  <h2><svg class="ic"><use href="#i-gear"/></svg>个性化 <button class="x" onclick="closePanel()">✕</button></h2>
+  <div class="stabs">
+    <button class="stab active" id="st-auth" onclick="stab('auth')"><svg class="ic"><use href="#i-key"/></svg>个人信息</button>
+    <button class="stab" id="st-notify" onclick="stab('notify')"><svg class="ic"><use href="#i-bell"/></svg>推送</button>
+    <button class="stab" id="st-app" onclick="stab('app')"><svg class="ic"><use href="#i-bell"/></svg>APP 设置</button>
+    <button class="stab" id="st-car" onclick="stab('car')"><svg class="ic"><use href="#i-brush"/></svg>车辆个性化</button>
+    <button class="stab" id="st-files" onclick="stab('files')"><svg class="ic"><use href="#i-usb"/></svg>虚拟磁盘</button>
+    <button class="stab" id="st-net" onclick="stab('net')"><svg class="ic"><use href="#i-globe"/></svg>网络设置</button>
+    <button class="stab" id="st-doctor" onclick="stab('doctor')"><svg class="ic"><use href="#i-refresh"/></svg>系统体检</button>
+    <button class="stab" id="st-settings" onclick="stab('settings')"><svg class="ic"><use href="#i-gear"/></svg>设置</button>
+  </div>
+  <div id="tab-net" style="display:none">
+    <div class="hint" id="net-roll" style="display:none;color:#e8443f"></div>
+    <div class="brandrow" id="net-roll-row" style="display:none"><button class="primary" onclick="netConfirm()">确认连接</button></div>
+    <b style="font-size:13px">有线网络 / USB 网卡</b>
+    <div class="hint" id="net-wired-live">--</div>
+    <div class="brandrow">
+      <select id="net-wmode" class="storage-select" onchange="netWMode()">
+        <option value="dhcp">自动获取 (DHCP)</option>
+        <option value="static">静态地址</option>
+      </select>
+    </div>
+    <div id="net-static" style="display:none">
+      <div class="brandrow"><input class="ninput" id="net-ip" placeholder="IP 地址" autocomplete="off"></div>
+      <div class="brandrow"><input class="ninput" id="net-prefix" placeholder="掩码位数" value="24" autocomplete="off"></div>
+      <div class="brandrow"><input class="ninput" id="net-gw" placeholder="网关" autocomplete="off"></div>
+      <div class="brandrow"><input class="ninput" id="net-dns" placeholder="DNS (逗号分隔)" autocomplete="off"></div>
+    </div>
+    <div class="brandrow"><button class="primary" onclick="netApplyWired()">应用有线设置</button></div>
+    <b style="font-size:13px;margin-top:10px;display:block">无线网络</b>
+    <div class="hint" id="net-wifi-live">--</div>
+    <div class="brandrow">
+      <button class="storage-btn" onclick="netScan()">扫描无线</button>
+    </div>
+    <div id="net-aps" style="display:flex;flex-wrap:wrap;gap:6px;margin:6px 0"></div>
+    <div id="net-saved" style="display:flex;flex-direction:column;gap:6px;margin:6px 0"></div>
+    <div class="brandrow"><input class="ninput" id="net-ssid" placeholder="SSID" autocomplete="off"></div>
+    <div class="brandrow"><input class="ninput" id="net-psk" type="password" placeholder="无线密码 (留空为开放网络)" autocomplete="new-password"></div>
+    <div class="brandrow"><button class="primary" id="net-wifi-now-btn" onclick="netApplyWifi()">连接无线</button></div>
+    <div class="hint">连着盒子热点配网时不要点“连接无线”：同一张网卡不能同时做热点和上网，点了热点会断、页面也会失联。</div>
+    <b style="font-size:13px;margin-top:10px;display:block">开机自动连接（热点配网专用）</b>
+    <div class="hint">在盒子热点下填好 WiFi 名称和密码，只保存不立即切换；下次开机盒子会自己连上，热点不会中途断开。</div>
+    <div class="brandrow"><input class="ninput" id="net-boot-ssid" placeholder="WiFi 名称 (SSID)" autocomplete="off"></div>
+    <div class="brandrow"><input class="ninput" id="net-boot-psk" type="password" placeholder="WiFi 密码 (8-63 位)" autocomplete="new-password"></div>
+    <div class="brandrow"><button class="primary" onclick="netSaveBootWifi()">保存，重启后自动连接</button></div>
+    <div class="hint" id="net-boot-msg" style="display:none"></div>
+    <b style="font-size:13px;margin-top:10px;display:block">USB 直连电脑</b>
+    <div class="hint" id="net-usb-live">--</div>
+    <label class="nrow"><span>USB 网络开关</span><input type="checkbox" id="net-usb-enable"></label>
+    <div class="hint">关闭后只保留车机虚拟 U 盘，不再创建 usb0；开启后才建 USB 网卡。打开/关闭都要重启盒子生效。</div>
+    <div class="brandrow">
+      <select id="net-usb-mode" class="storage-select">
+        <option value="rndis">Windows（RNDIS，免驱）</option>
+        <option value="ecm">Linux / macOS（ECM，免驱）</option>
+      </select>
+    </div>
+    <div class="brandrow"><button class="primary" onclick="netSaveUsbMode()">保存 USB 网络设置</button></div>
+    <div class="hint">开启时：盒子 10.10.10.2，电脑 DHCP 10.10.10.3；浏览器开 http://10.10.10.2。切换会重建 USB 复合设备，车机虚拟 U 盘会短暂断开，请在不写盘时操作；保存后重启生效。</div>
+    <div class="hint" id="net-usb-msg" style="display:none"></div>
+    <b style="font-size:13px;margin-top:10px;display:block">个人热点</b>
+    <div class="hint" id="net-ap-live">--</div>
+    <div class="brandrow">
+      <select id="net-ap-enable" class="storage-select">
+        <option value="0">关闭</option>
+        <option value="auto">自动</option>
+        <option value="1">开启</option>
+      </select>
+    </div>
+    <div class="brandrow"><input class="ninput" id="net-ap-ssid" placeholder="热点名称" autocomplete="off"></div>
+    <div class="brandrow"><input class="ninput" id="net-ap-psk" placeholder="热点密码 (8-63位)" autocomplete="new-password"></div>
+    <div class="brandrow">
+      <span class="hint" style="margin:0;align-self:center">频段</span>
+      <select id="net-ap-band" class="storage-select">
+        <option value="auto">自动</option>
+        <option value="2g">2.4G</option>
+        <option value="5g">5G</option>
+      </select>
+      <span class="hint" style="margin:0;align-self:center">信道</span>
+      <select id="net-ap-chmode" class="storage-select" onchange="netApChMode()">
+        <option value="auto">自动</option>
+        <option value="manual">手动</option>
+      </select>
+      <input class="ninput" id="net-ap-ch" type="number" min="1" max="165" style="width:90px;display:none" placeholder="信道">
+    </div>
+    <div class="hint">频段/信道可自动跟随 WiFi；本机热点仅支持 2.4G。</div>
+    <div class="hint">有 WiFi 或 USB 有线网络时不会启动热点；两者都没有时才自动开启。客户端分配 192.168.4.x。</div>
+    <div class="brandrow"><button class="primary" onclick="netApplyAp()">应用热点设置</button></div>
+    <b style="font-size:13px;margin-top:10px;display:block">蓝牙</b>
+    <div class="hint" id="net-bt-live">--</div>
+    <div class="brandrow">
+      <select id="net-bt-power" class="storage-select">
+        <option value="0">关闭</option>
+        <option value="1">开启</option>
+      </select>
+      <select id="net-bt-disc" class="storage-select">
+        <option value="0">不可被发现</option>
+        <option value="1">可被发现</option>
+      </select>
+    </div>
+    <div class="brandrow"><input class="ninput" id="net-bt-name" placeholder="蓝牙名称" autocomplete="off"></div>
+    <div class="brandrow">
+      <button class="primary" onclick="netApplyBt()">应用蓝牙设置</button>
+      <button class="storage-btn" onclick="netBtScan()">扫描蓝牙</button>
+    </div>
+    <div id="net-bt-devs" style="display:flex;flex-wrap:wrap;gap:6px;margin:6px 0"></div>
+    <div class="hint" id="net-bt-pan">--</div>
+    <div class="hint">手机先开启“个人热点 / 蓝牙共享”，配对后点设备上的“连接网络”。Android 与 iPhone 均通过手机自身的蓝牙共享上网。</div>
+    <div class="hint" id="net-err" style="display:none;color:#e8443f"></div>
+  </div>
+  <div id="tab-audio" style="display:none">
+    <div class="stabsec">锁车语音</div>
+    <div class="hint">音频写入车机U盘根目录；命名为 LockChime.wav 即为锁车音，随缓存同步写入。</div>
+    <label class="upbtn">＋ 上传音频 (wav/mp3, &lt;1MB)<input type="file" id="audio-file" accept=".wav,.mp3" hidden></label>
+    <div class="hint" style="color:#4cc38a">⏳ 待写入车机U盘:</div>
+    <div id="audio-list"></div>
+    <div class="hint" style="color:#4cc38a">✅ 已写入:</div>
+    <div id="audio-done"></div>
+  </div>
+  <div id="tab-wraps" style="display:none">
+    <div class="stabsec sep">涂装 / 牌照</div>
+    <div class="hint">图片写入车机U盘 Wraps/ 目录，在车机端选择启用；连接时短暂断开车机读取，用完点「恢复车机导出」。</div>
+    <div id="wraps-status"></div>
+    <label class="upbtn" id="wraps-upbtn">＋ 上传图片到 Wraps/ (png/jpg/webp, ≤100MB)<input type="file" id="wraps-file" accept=".png,.jpg,.jpeg,.webp" hidden multiple></label>
+    <div id="wraps-grid" style="display:flex;flex-wrap:wrap;gap:10px;margin-top:12px"></div>
+  </div>
+  <div id="tab-files">
+    <div style="display:flex;gap:8px;margin-bottom:10px">
+      <button id="area-usb" class="stab active" style="flex:1" onclick="switchArea('usb')"><svg class="ic"><use href="#i-usb"/></svg>车机U盘</button>
+      <button id="area-archive" class="stab" style="flex:1" onclick="switchArea('archive')"><svg class="ic"><use href="#i-archive"/></svg>数据盘</button>
+    </div>
+    <div id="usb-status" style="display:none"></div>
+    <div id="drivelock-panel" class="pwwrap" style="margin-bottom:10px">
+      <div class="arc-clean-head"><b>车机U盘 / 性能开关</b><span class="ust-pill" id="drivelock-state">…</span></div>
+      <label class="dlk"><input id="drivelock-on" type="checkbox" onchange="saveDriveLock()"><span>行车中锁定虚拟U盘</span></label>
+      <div class="hint">只限制「连接/挂载」虚拟U盘：在线读取、回放、预览始终可用，停车自动解锁。</div>
+      <label class="dlk" style="border-top:1px solid var(--line2);padding-top:10px"><input id="archpace-on" type="checkbox" onchange="saveArchivePace()"><span>车机写入时限速缓存（独立开关）</span></label>
+      <div class="hint">开：车机写盘期间每 1MB 让出 0.15s（约 6.7MB/s），把 IO 留给车机；关：缓存与读取全程全速。不再跟随行车锁。</div>
+      <label class="dlk" style="border-top:1px solid var(--line2);padding-top:10px"><input id="perfguard-on" type="checkbox" onchange="savePerfLimits()"><span>性能限制总开关（开=按下面小项，关=全部放开）</span></label>
+      <div class="hint">关闭时：CPU 0-3、转码 4 路、车机写盘 4 路、编码 4 线程、nice 0、码率 100%、无启动爬坡、合成预热开。</div>
+      <label class="dlk"><input id="playunlimited-on" type="checkbox" onchange="savePerfLimits()"><span>播放全放开（点播/服务端 ffmpeg 不受任何限制）</span></label>
+      <div class="hint">默认开：只要点播放，用户点播转码跳过并发槽、核绑定、nice、车机写入等待；关：点播也按下面的小项限制。</div>
+      <div class="dlk" style="flex-wrap:wrap;gap:8px"><span>CPU 核心绑定：</span>
+        <label><input class="cpu-core" type="checkbox" value="0" onchange="savePerfLimits()"> 0</label>
+        <label><input class="cpu-core" type="checkbox" value="1" onchange="savePerfLimits()"> 1</label>
+        <label><input class="cpu-core" type="checkbox" value="2" onchange="savePerfLimits()"> 2</label>
+        <label><input class="cpu-core" type="checkbox" value="3" onchange="savePerfLimits()"> 3</label>
+      </div>
+      <div class="hint">只在性能限制开启时生效；播放全放开时点播不受绑定。全选等于 0-3 不绑定。</div>
+      <div class="dlk" style="flex-wrap:wrap;gap:10px">
+        <label>转码并发 <input id="qslots" type="number" min="1" max="4" style="width:56px" onchange="savePerfLimits()"> 路</label>
+        <label>车机写盘并发 <input id="carslots" type="number" min="1" max="4" style="width:56px" onchange="savePerfLimits()"> 路</label>
+        <label>编码线程 <input id="encthreads" type="number" min="1" max="4" style="width:56px" onchange="savePerfLimits()"></label>
+        <label>转码码率 <input id="bitratepct" type="number" min="50" max="200" style="width:56px" onchange="savePerfLimits()"> %</label>
+      </div>
+      <label class="dlk"><input id="ramp-on" type="checkbox" onchange="savePerfLimits()"><span>启动爬坡（前 60 秒 1 路 / 60-120 秒 2 路）</span></label>
+      <label class="dlk"><input id="comppreheat-on" type="checkbox" onchange="savePerfLimits()"><span>后台合成预热</span></label>
+      <div style="text-align:right;margin-top:8px"><button class="storage-btn" onclick="savePerfLimits()">保存性能设置</button></div>
+    </div>
+    <div id="storage-panel" class="storage-card">
+      <div class="storage-head">
+        <b style="font-size:13px">设备与存储</b>
+        <span id="storage-summary" class="storage-meta"></span>
+        <div class="storage-actions">
+          <button class="storage-btn" onclick="refreshStorage()">刷新</button>
+        </div>
+      </div>
+      <div id="storage-body">
+      <div id="storage-status" class="hint">正在读取...</div>
+      <div id="storage-firsthint" class="hint" style="margin-top:6px"></div>
+      <div id="storage-disks" style="margin-top:8px"></div>
+      <div class="storage-alloc" style="display:none">
+        <b style="font-size:12.5px">旧存储方案 <span class="storage-danger">(已停用)</span></b>
+        <div class="storage-form-row">
+          <span>选择硬盘</span>
+          <select id="alloc-device" class="storage-select" onchange="allocSizeTouched=false;storageAllocCalc()"></select>
+        </div>
+        <div class="storage-form-row">
+          <span>虚拟U盘容量</span>
+          <input id="alloc-size" class="storage-select" type="number" min="4" step="1" inputmode="numeric" value="" oninput="allocSizeTouched=true;storageAllocCalc()" style="width:96px">
+          <span class="storage-percent">G</span>
+          <span id="alloc-size-max" class="storage-meta"></span>
+        </div>
+        <div id="alloc-calc" class="hint storage-calc"></div>
+        <button class="storage-init" onclick="storageInit()">旧方案</button>
+      </div>
+      <div class="storage-alloc" id="storage-rebuild">
+        <b style="font-size:12.5px">底层存储初始化 <span class="storage-danger">(会清空整块数据盘)</span></b>
+        <div id="rb-info" class="hint" style="margin-top:6px">正在读取数据盘...</div>
+        <div class="storage-form-row">
+          <span>虚拟盘容量</span>
+          <input id="rb-size" class="storage-select" type="number" min="32" step="1" inputmode="numeric" value="" oninput="rebuildCalc()" style="width:96px">
+          <span class="storage-percent">G</span>
+          <span id="rb-max" class="storage-meta"></span>
+        </div>
+        <div class="storage-form-row">
+          <label style="display:flex;align-items:center;gap:6px"><input id="rb-music" type="checkbox" onchange="rebuildCalc()"> 音乐分区</label>
+          <span>TeslaCam 比例</span>
+          <input id="rb-percent" class="storage-select" type="number" min="10" max="95" step="1" value="80" oninput="rebuildCalc()" style="width:64px">
+          <span class="storage-percent">%</span>
+        </div>
+        <div id="rb-calc" class="hint storage-calc"></div>
+        <div id="rb-tools" class="hint"></div>
+        <button class="storage-btn" id="rb-btn" onclick="storageRebuild()" style="width:100%;padding:10px;margin-top:8px">格式化并初始化（不重启）</button>
+        <div id="rb-progress" class="hint" style="margin-top:8px"></div>
+      </div>
+      </div>
+    </div>
+    <div id="arch-hint" class="hint" style="display:none">数据盘：作品、快照与派生文件，均在 XFS 数据盘上；无独立缓存区。</div>
+    <div class="pwwrap" id="pwwrap" style="display:none">
+      <div class="storrow"><span class="storlab">数据盘（XFS）占用</span><span class="storval" id="pwarc">读取中…</span></div>
+      <div class="storbar"><i id="pwarcbar"></i></div>
+      <div class="storrow"><span class="storlab">其中·派生/合成缓存</span><span class="storval" id="pwfm4">读取中…</span></div>
+      <div class="storbar"><i id="pwfm4bar"></i></div>
+      <div class="storrow"><span class="storlab">其中·缩略图</span><span class="storval" id="pwthumb">读取中…</span></div>
+      <div class="storbar"><i id="pwthumbbar"></i></div>
+      <div class="hint">数据盘为唯一存储：虚拟U盘镜像、作品、快照与派生缓存都在其上；不做预缓冲与缓存自动清理。</div>
+    </div>
+    <div id="dir-nav" style="display:none">
+      <div style="display:flex;gap:8px;margin-bottom:10px">
+        <input id="dest-dir" placeholder="/" style="flex:1;background:#161c22;border:1px solid #3a4652;border-radius:8px;color:#e8eaed;padding:8px 10px;font-size:12px;outline:none">
+        <button onclick="goDir(document.getElementById('dest-dir').value)" style="background:#e8443f;border:none;color:#fff;border-radius:8px;padding:0 14px;font-size:12px;cursor:pointer">跳转</button>
+      </div>
+      <div id="crumb" style="font-size:12px;color:#5ea9ff;margin-bottom:8px;line-height:1.8"></div>
+      <label class="upbtn" id="upbtn">＋ 上传文件到当前目录 (任意类型, ≤100MB)<input type="file" id="anyfile-file" hidden></label>
+      <div id="fm-bar" class="fm-bar">
+        <div class="row" style="justify-content:space-between;margin-bottom:8px">
+          <label class="row" style="cursor:pointer;font-size:12.5px;gap:6px">
+            <input type="checkbox" id="fm-all" style="width:17px;height:17px;accent-color:var(--accent);cursor:pointer" onchange="fmAll(this.checked)"> 全选
+          </label>
+          <span class="fm-count" id="fm-count">已选 0 项</span>
+        </div>
+        <div class="row">
+          <button class="fm-danger" onclick="fmOp('delete')"><svg class="ic"><use href="#i-trash"/></svg>删除</button>
+          <button onclick="fmOp('move')"><svg class="ic"><use href="#i-move"/></svg>移动</button>
+          <button onclick="fmOp('copy')"><svg class="ic"><use href="#i-copy"/></svg>复制</button>
+          <button onclick="fmOp('rename')"><svg class="ic"><use href="#i-pen"/></svg>重命名</button>
+        </div>
+        <div class="row" id="fm-dest" style="display:none;margin-top:8px">
+          <input class="fm-dest-input" id="fm-dest-input" placeholder="目标目录">
+          <button class="fm-go" onclick="fmDestGo()">执行</button>
+          <button onclick="fmDestCancel()">取消</button>
+        </div>
+      </div>
+      <div id="file-list"></div>
+    </div>
+  </div>
+  <div id="tab-notify" style="display:none">
+    <div class="hint">哨兵触发时推送时间、位置、原因和画面到飞书；默认私聊仅本人可见，视频推送仅支持私聊。</div>
+    <label class="nrow"><span>启用推送</span><input type="checkbox" id="nt-en"></label>
+    <label class="nrow"><span>也推手动保存</span><input type="checkbox" id="nt-saved"></label>
+    <label class="nrow"><span>登录提醒（飞书需开启推送，APP 需开启 APP 通知）</span><input type="checkbox" id="nt-login"></label>
+    <select class="ninput" id="nt-mode">
+      <option value="dm">私聊推送 — 只有我本人能看到</option>
+      <option value="group">群机器人 — 群里所有人都能看到</option>
+    </select>
+    <div class="eyebar">
+      <span class="lbl" id="nt-eyetip">敏感信息已隐藏（截图安全）</span>
+      <button class="mini" id="nt-eye" onclick="ntToggleEye()"><svg class="ic"><use href="#i-eye"/></svg>显示</button>
+    </div>
+    <input class="ninput" id="nt-to" placeholder="接收人: 你的 open_id (ou_ 开头) 或飞书登录邮箱">
+    <select class="ninput" id="nt-media" onchange="ntMediaUI()">
+      <option value="thumb">推送内容：封面卡片（触发那帧图 + 信息，最快）</option>
+      <option value="video">推送内容：触发摄像头视频（可回放）</option>
+    </select>
+    <div id="nt-vwrap" style="display:none">
+      <select class="ninput" id="nt-quality">
+        <option value="720p">视频清晰度：720p（约 5MB / 30 秒）</option>
+        <option value="480p">视频清晰度：480p（约 3MB / 30 秒）</option>
+        <option value="360p">视频清晰度：360p（约 1.8MB / 30 秒）</option>
+      </select>
+      <div class="nrow"><span>视频时长</span><input class="ninput num" id="nt-vdur" type="number" min="10" max="60"> <span class="hint2">秒（从触发前 5 秒开始截）</span></div>
+    </div>
+    <input class="ninput" id="nt-appid" placeholder="App ID — cli_ 开头">
+    <input class="ninput" id="nt-secret" type="password" placeholder="App Secret (已保存则留空表示不修改)">
+    <input class="ninput" id="nt-hook" placeholder="群机器人 webhook (仅群推送需要): https://open.feishu.cn/open-apis/bot/v2/hook/...">
+    <input class="ninput" id="nt-url" placeholder="查看链接前缀 (可选): http://你的域名:端口">
+    <div class="nrow"><span>延迟推送</span><input class="ninput num" id="nt-delay" type="number" min="5" max="600"> <span class="hint2">秒 (等片段写完再推)</span></div>
+    <div class="updbtns">
+      <button class="mini primary" onclick="ntSave()">保存设置</button>
+      <button class="mini" onclick="ntTest()">发送测试</button>
+    </div>
+    <div class="hint" id="nt-msg"></div>
+    <div class="stabsec sep">巡检告警</div>
+    <div class="hint">勾选才推飞书；不勾只写日志。巡检每 10 秒一轮。</div>
+    <label class="nrow"><span>服务异常（服务停了/重启）</span><input type="checkbox" id="watch-svc" onchange="watchSave('watch_svc',this.checked)"></label>
+    <label class="nrow"><span>内存不足（可用低于 150MB）</span><input type="checkbox" id="watch-mem" onchange="watchSave('watch_mem',this.checked)"></label>
+    <label class="nrow"><span>解码异常（MPP buffer NULL）</span><input type="checkbox" id="watch-mpp" onchange="watchSave('watch_mpp',this.checked)"></label>
+    <label class="nrow"><span>U盘被弹空（LUN EMPTY）</span><input type="checkbox" id="watch-lun" onchange="watchSave('watch_lun',this.checked)"></label>
+    <label class="nrow"><span>内核 OOM / panic</span><input type="checkbox" id="watch-oom" onchange="watchSave('watch_oom',this.checked)"></label>
+  </div>
+  <div id="tab-app" style="display:none">
+    <div class="hint">给 WebToApp / PWA 的独立通知通道。飞书推送可同时保留；这里只负责把哨兵事件写入 APP 待取队列。</div>
+    <label class="nrow"><span>启用 APP 通知</span><input type="checkbox" id="app-en"></label>
+    <label class="nrow"><span>内网免令牌 WebSocket</span><input type="checkbox" id="app-open"></label>
+    <div class="hint">默认关闭。仅在手机走 Tailscale/内网反代接入时生效；公网直连仍然拒绝。开启后 App 的 WebSocket 地址可不带 token，认证 Token 留空。</div>
+    <div class="nrow"><span>APP 访问令牌</span><input class="ninput" id="app-token" readonly autocomplete="off"></div>
+    <div class="brandrow">
+      <button class="mini" onclick="appToggleEye()">显示 / 隐藏</button>
+      <button class="mini" onclick="appCopyToken()">复制令牌</button>
+      <button class="mini" onclick="appRotate()">重新生成</button>
+    </div>
+    <div class="nrow"><span>轮询地址</span><input class="ninput" id="app-url" readonly autocomplete="off"></div>
+    <div class="nrow"><span>WebSocket 地址</span><input class="ninput" id="app-ws" readonly autocomplete="off"></div>
+    <div class="brandrow">
+      <button class="mini" onclick="appCopyUrl()">复制轮询地址</button>
+      <button class="mini" onclick="appCopyWs()">复制 WebSocket 地址</button>
+      <button class="mini primary" onclick="appTest()">发送测试通知</button>
+    </div>
+    <div class="hint" id="app-msg"></div>
+    <div class="hint" id="app-stat">--</div>
+    <div class="updbtns">
+      <button class="mini primary" onclick="appSave()">保存 APP 设置</button>
+    </div>
+    <div class="stabsec sep">WebToApp 配置</div>
+    <div class="hint">
+      目标 URL 用 Tailscale 的 HTTPS 地址，不要用 192.168 内网 IP。<br>
+      WebToApp → 通知：选「WebSocket 推送」，URL 填上面的 WebSocket 地址，认证 Token 可不填（地址里已带 token）；这样事件触发就会立即弹通知，不用等轮询。<br>
+      轮询作为备用：类型选「轮询通知」，URL 填轮询地址，间隔最小 5 分钟（客户端写死）。两种方式只选一种，避免重复弹。<br>
+      如果手机端一直“连接中”，打开上面的「内网免令牌 WebSocket」保存，App 里 token 可以留空；只在 Tailscale/内网接入时有效。<br>
+      手机上的 Tailscale 要保持连接，否则 App 打不开页面，也连不上 WebSocket。
+    </div>
+  </div>
+  <div id="tab-doctor" style="display:none">
+    <div class="stabsec">系统体检</div>
+    <div class="hint">只读检查服务、接口、媒体、存储与缓存；不重启服务、不修改配置。进入页面不会读取日志，点「立即检查」才会体检并生成本次开机全量日志。</div>
+    <div class="doctorbar">
+      <button class="mini" id="doctor-run" onclick="doctorRun(true)">立即检查</button>
+      <span class="doctor-state" id="doctor-state">尚未检查</span>
+    </div>
+    <div id="doctor-box" class="doctor-box" style="display:none"></div>
+    <div id="doctor-log" class="doctor-logsec" style="display:none">
+      <div class="doctor-loghead"><span>日志记录 <span class="doctor-logcount" id="doctor-log-count"></span></span><span class="doctor-logtools"><button onclick="doctorLogClear()">清空</button></span></div>
+      <div id="doctor-log-box" class="doctor-box"></div>
+    </div>
+  </div>
+  <div id="tab-auth" style="display:none">
+    <b style="font-size:13px">图标与名称</b>
+    <div class="hint">标题栏图标与名称，改完立即生效；名称留空用默认。</div>
+    <div class="brandbox">
+      <img class="blogo" id="brand-prev" src="/api/brand/logo" alt="">
+      <div class="brandmeta"><b id="brand-prevname">TSL哨兵云</b><span>标题栏效果</span></div>
+    </div>
+    <div class="brandrow">
+      <input class="ninput" id="brand-name" maxlength="24" placeholder="TSL哨兵云" autocomplete="off" autocapitalize="none" onkeydown="if(event.key==='Enter')saveBrandName()">
+      <button class="primary" onclick="saveBrandName()">保存</button>
+    </div>
+    <label class="upbtn">＋ 上传图标 (png/jpg/webp/heic, ≤3MB)<input type="file" id="brand-file" accept=".png,.jpg,.jpeg,.webp,.heic,.heif" hidden></label>
+    <div style="margin-top:4px"><button class="brandreset" onclick="resetBrand()">恢复默认图标与名称</button></div>
+
+    <b style="font-size:13px;display:block;margin-top:18px">用户名</b>
+    <div class="hint">当前用户名: <b id="pw-user">admin</b></div>
+    <div class="brandrow">
+      <input class="ninput" id="usr-new" maxlength="24" placeholder="新用户名 (2-24 位字母/数字)" autocomplete="off" autocapitalize="none">
+    </div>
+    <div class="brandrow">
+      <input class="ninput" id="usr-pass" type="password" placeholder="当前密码 (用来验证身份)" autocomplete="current-password">
+      <button class="primary" onclick="saveUserName()">改用户名</button>
+    </div>
+    <div class="hint" id="usr-msg"></div>
+
+    <b style="font-size:13px;display:block;margin-top:18px">密码</b>
+    <div class="hint">改完本机自动重新登录，其它设备登录状态立即失效。</div>
+    <input class="ninput" id="pw-old" type="password" placeholder="当前密码" autocomplete="current-password">
+    <input class="ninput" id="pw-new" type="password" placeholder="新密码 (至少 6 位)" autocomplete="new-password">
+    <input class="ninput" id="pw-new2" type="password" placeholder="再输一次新密码" autocomplete="new-password">
+    <div class="updbtns"><button class="mini primary" onclick="pwSave()">修改密码</button></div>
+    <div class="hint" id="pw-msg"></div>
+    <div class="updbtns" style="margin-top:16px"><button class="mini logout" onclick="doLogout()">退出登录</button></div>
+  </div>
+  <div id="tab-debug" style="display:none">
+    <div class="stabsec sep">界面与播放</div>
+    <div class="updrow"><span class="updk">默认画质</span>
+      <select id="qmode" class="arc-select" onchange="setQMode(this.value)">
+        <option value="auto">按网络自动</option>
+        <option value="orig">固定 原画</option>
+        <option value="1080p">固定 1080p</option>
+        <option value="720p">固定 720p</option>
+        <option value="480p">固定 480p</option>
+        <option value="360p">固定 360p</option>
+      </select>
+    </div>
+    <div class="hint" id="qmode-state">—</div>
+    <div class="hint" style="color:#8b96a3">自动：局域网内原画，公网或 Tailscale 用 360p。</div>
+    <div class="updrow"><span class="updk">播放模式</span>
+      <select id="play-mode" class="arc-select" onchange="setPlayMode(this.value)">
+        <option value="auto">自动 (局域网六路原生 / 远程服务端合成)</option>
+        <option value="native">六路原生</option>
+        <option value="composite">服务端合成</option>
+      </select>
+    </div>
+    <div class="hint" id="play-mode-state">—</div>
+    <div class="hint" style="color:#8b96a3">盒端把多路拼成一条流传，远程只占一条连接；仅支持连续播放，20 秒无画面自动退回六路原生。</div>
+    <div class="updrow"><span class="updk">打开默认视角</span>
+      <select id="open-view" class="arc-select" onchange="setOpenView(this.value)">
+        <option value="all">六路全景</option>
+        <option value="quad">四路全景</option>
+        <option value="front">前视</option>
+        <option value="back">后视</option>
+        <option value="left_pillar">左前翼</option>
+        <option value="right_pillar">右前翼</option>
+        <option value="left_repeater">左B柱</option>
+        <option value="right_repeater">右B柱</option>
+      </select>
+    </div>
+    <div class="updrow"><span class="updk">打开自动播放</span>
+      <label class="updauto" style="margin:0" title="关闭后打开视频先显示模糊缩略图占位, 点播放条才开始"><span>自动播放</span>
+        <input type="checkbox" id="open-autoplay" checked onchange="setOpenAutoplay(this.checked)">
+      </label>
+    </div>
+    <div class="hint">默认视角为打开视频的初始画面；关闭自动播放时先显示模糊占位，点播放才开始。</div>
+    <div class="updrow"><span class="updk">视频播放详细信息</span>
+      <label class="updauto" style="margin:0" title="开启后每个视频格左上角叠加显示实际播放参数"><span>显示</span>
+        <input type="checkbox" id="dbg-play" onchange="setDbgPlay(this.checked)">
+      </label>
+    </div>
+    <div class="hint">开启后每格左上角显示档位、分辨率、帧率、缓冲、丢帧、进度与网速。</div>
+    <div class="updrow"><span class="updk">当前选择的档位</span><b id="dbg-q">—</b></div>
+    <div class="updrow"><span class="updk">网络类型</span><b id="dbg-net-kind">—</b>
+      <button class="mini" id="speedbtn" onclick="speedTestBoth()">测试上下行</button>
+    </div>
+    <div class="hint" id="speed-result">—</div>
+    <div class="hint" id="dbg-net">—</div>
+    <div class="hint" style="color:#8b96a3">卡住只在右上角提示，不会自动降档；选什么播什么。6 路高画质占满上行，省流量可选 360p。</div>
+  </div>
+  <div id="tab-skin" style="display:none">
+    <div class="stabsec sep">网页背景</div>
+    <div class="hint">只换配色、圆角与阴影，不改功能；选完即时生效。</div>
+    <div class="stylepick" id="style-pick">
+      <button data-style="default" onclick="setStyle('default')"><span class="sw"><i style="background:#0e1216"></i><i style="background:#e8443f"></i></span>默认</button>
+      <button data-style="apple" onclick="setStyle('apple')"><span class="sw"><i style="background:#ffffff"></i><i style="background:#0071e3"></i></span>Apple</button>
+      <button data-style="claude" onclick="setStyle('claude')"><span class="sw"><i style="background:#faf9f5"></i><i style="background:#c96442"></i></span>Claude</button>
+      <button data-style="pixel" onclick="setStyle('pixel')"><span class="sw"><i style="background:#1a1c2c"></i><i style="background:#ff004d"></i></span>像素</button>
+    </div>
+    <div class="hint">上传 CSS 或背景图；CSS 内图片引用 /skin-media/文件名。</div>
+    <div class="hint"><code>body{background:url(/skin-media/bg.jpg) center/cover}</code></div>
+    <label class="upbtn">＋ 上传皮肤文件 (css/jpg/png/webp)<input type="file" id="skin-file" accept=".css,.jpg,.jpeg,.png,.webp" hidden></label>
+    <div id="skin-list"></div>
+  </div>
+  <div id="tab-lang" style="display:none">
+    <div class="stabsec sep">语言</div>
+    <div class="hint" style="margin-bottom:8px">选择界面语言，立即生效。</div>
+    <select id="lang-sel" class="arc-select" style="width:min(240px,100%)" onchange="setLang(this.value)"></select>
+    <div class="hint">语言设置保存在本机浏览器。</div>
+  </div>
+  <div id="tab-update" style="display:none">
+    <div class="stabsec sep">存储与系统状态</div>
+    <nav class="storwrap" id="storwrap" style="padding:0">
+      <div class="storcard open" id="storcard">
+        <div class="storrow"><span class="storlab">虚拟U盘</span><span class="storval" id="storvusb"></span></div>
+        <div class="storbar"><i id="storvusbbar"></i></div>
+        <div class="storextra" id="storextra">
+          <div class="storrow"><span class="storlab">数据盘（XFS）</span><span class="storval" id="stortot"></span></div>
+          <div class="storbar"><i id="stortotbar"></i></div>
+          <div class="storsys"><span class="storlab">系统状态</span><div class="sysgrid" id="storsys"></div></div>
+        </div>
+      </div>
+    </nav>
+    <div class="stabsec sep">地图与地点</div>
+    <div class="updrow"><span class="updk">高德 Key</span><span class="updtag" id="amap-key-tag">—</span></div>
+    <input id="amap-key" class="arc-input" type="password" style="width:100%;max-width:460px" autocomplete="new-password"
+      placeholder="高德「Web服务」Key，留空用内置">
+    <div class="updbtns">
+      <button class="mini" onclick="saveAmapKey()">保存</button>
+      <button class="mini" onclick="resetAmapKey()">恢复内置</button>
+    </div>
+    <div class="hint">把坐标反查为街道/地点名，保存立即生效。</div>
+    <div class="stabsec sep">更新</div>    <div class="updrow"><span class="updk">当前版本</span><b id="upd-cur">—</b></div>
+    <div class="updrow"><span class="updk">最新版本</span><b id="upd-new">—</b><span class="updtag" id="upd-tag">未检查</span></div>
+    <div class="updnotes" id="upd-notes"></div>
+    <label class="updauto" title="检测到新版本时, 在没人看视频的空闲时刻自动升级 (只重启本服务, 约 5 秒)">
+      <span>自动更新</span>
+      <input type="checkbox" id="upd-auto" checked onchange="setAutoUpdate(this.checked)">
+    </label>
+    <div class="hint" id="upd-autohint">—</div>
+    <div class="updrow" style="padding-top:8px;border-top:1px solid var(--line)">
+      <span class="updk">更新渠道</span>
+      <select id="upd-channel" class="arc-input" style="flex:1;max-width:220px;padding:6px 8px" onchange="setUpdateChannel(this.value)">
+        <option value="stable">稳定版 (main)</option>
+        <option value="beta">测试版 (beta)</option>
+      </select>
+    </div>
+    <div class="hint" id="upd-chanhint">测试版更新更早、可能有 bug；出问题可点下方「回滚到上一版本」。</div>
+    <div class="updbtns">
+      <button class="mini" id="upd-check" onclick="otaCheck(true)">检查更新</button>
+      <button class="mini primary" id="upd-go" onclick="otaApply()" disabled>立即升级</button>
+    </div>
+    <div class="hint" id="upd-msg"></div>
+    <div class="updbtns"><button class="mini" id="upd-rb" onclick="otaRollback()" style="display:none">↩ 回滚到上一版本</button></div>
+    <div class="hint">从 GitHub 及镜像拉取最新程序并重启服务（约 5 秒）；配置、录像、登录信息不受影响。</div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<div class="cropmask" id="crop">
+  <div class="croppanel">
+    <div class="cropt">裁切图标</div>
+    <div class="croph">拖动图片改位置, 滑块缩放 · 圆内就是最终显示效果</div>
+    <div class="cropstage" id="crop-stage"><canvas id="crop-canvas"></canvas></div>
+    <div class="cropzoom"><span>缩放</span><input type="range" id="crop-zoom" min="1" max="3" step="0.01" value="1" oninput="cropSetZoom(this.value)"></div>
+    <div class="cropbtns">
+      <button class="mini" onclick="cropCancel()">取消</button>
+      <button class="mini primary" onclick="cropOk()">用这张</button>
+    </div>
+  </div>
+</div>
+
+<div class="dpopmask" id="dpop">
+  <div class="dpopbox">
+    <div class="dph"><span class="dpk" id="dpc">—</span><b id="dpt">—</b><button class="x" onclick="closeDetailPop()">✕</button></div>
+    <div class="dpi" id="dpi">—</div>
+    <div class="dprows" id="dp-rows"></div>
+  </div>
+</div>
+
+<!-- 分享: 勾选要合成的分钟 + 选画面, 合成后复制下载链接 -->
+<div class="dpopmask" id="shpop">
+  <div class="dpopbox" style="width:min(560px,94vw)">
+    <div class="dph"><b id="sh-title">分享 · 选择片段</b><button class="x" onclick="closeSharePop()">✕</button></div>
+    <div class="dpi" id="sh-sub">—</div>
+    <div id="sh-segs" class="shsegs"></div>
+    <div class="shrow"><span class="shl">画面</span><div id="sh-cams" class="shcams"></div></div>
+    <div class="dpbtns">
+      <button class="mini primary" id="sh-go" onclick="doShareBuild()">合成并复制链接</button>
+      <button class="mini" onclick="copyEventLink()">只复制记录链接</button>
+      <button class="mini" onclick="closeSharePop()">关闭</button>
+    </div>
+    <div class="dpi" id="sh-prog" style="display:none"></div>
+  </div>
+</div>
+
+<!-- 自建日期选择器: 跟着当前主题配色, 不再用系统白色日历 -->
+<div class="dpopmask" id="datepop">
+  <div class="dpopbox dbox">
+    <div class="dph"><b id="dpm">—</b><button class="x" onclick="closeDatePick()">✕</button></div>
+    <div class="dnav">
+      <button class="mini" onclick="dpMonthMove(-1)">◀</button>
+      <button class="mini" onclick="datePickToday()">今天</button>
+      <button class="mini" onclick="dpMonthMove(1)">▶</button>
+    </div>
+    <div class="dgrid" id="dpgrid"></div>
+    <div class="dpbtns">
+      <button class="mini" onclick="cdpSelectAll()">全部日期</button>
+      <button class="mini" onclick="closeDatePick()">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div class="stitch" id="stitch">
+  <div class="stbox">
+    <div class="stt">正在合成多画面视频</div>
+    <div class="stbar"><div class="stfill" id="stfill"></div></div>
+    <div class="stpct" id="stpct">0%</div>
+    <div class="sthint" id="sthint">任务在设备后台运行, 可以关掉这个窗口</div>
+    <div style="display:flex;justify-content:flex-end;margin-top:12px">
+      <button class="mini" onclick="document.getElementById('stitch').classList.remove('open')">后台运行, 关闭</button>
+    </div>
+  </div>
+</div>
+
+<div class="stitch" id="lib">
+  <div class="stbox" style="width:min(640px,94vw)">
+    <div class="stt">我的作品 <span id="libmeta" style="font-size:12px;color:var(--muted);font-weight:400"></span></div>
+    <div style="display:flex;align-items:center;gap:6px;margin:4px 0 2px;font-size:12px;color:var(--muted)">
+      保留
+      <select id="libttl" onchange="libSetTtl(this.value)"
+        style="background:transparent;color:var(--text);border:1px solid var(--line2);border-radius:6px;padding:2px 6px;font-size:12px"></select>
+      天（1~180 天，超期自动清理）
+    </div>
+    <div id="libjobs" style="display:none;margin:8px 0 0"></div>
+    <div id="librows" style="max-height:58vh;overflow:auto;margin:8px 0"></div>
+    <div style="display:flex;justify-content:flex-end;margin-top:10px">
+      <button class="mini" onclick="document.getElementById('lib').classList.remove('open')">关闭</button>
+    </div>
+  </div>
+</div>
+
+
+<script src="/s.js"></script></body></html>

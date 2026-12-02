@@ -1,0 +1,15 @@
+[Unit]
+Description=TSL哨兵云 USB Mass Storage export
+After=local-fs.target usbgadget.service
+Wants=usbgadget.service
+RequiresMountsFor=/mnt/tsf-storage
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=-/etc/tesla-sentry.conf
+ExecStart=/bin/sh /opt/tesla-sentry-go/tslsentryd-gadget.sh
+
+[Install]
+WantedBy=multi-user.target

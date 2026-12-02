@@ -1,0 +1,9 @@
+
+[Unit]
+Description=TSL哨兵云 OTG 开机补重绑
+After=tslsentryd-gadget.service multi-user.target
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /opt/tesla-sentry-go/tslsentryd-gadget-rebind.sh
+[Install]
+WantedBy=multi-user.target

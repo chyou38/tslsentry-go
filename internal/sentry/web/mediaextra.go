@@ -1,0 +1,1316 @@
+package web
+
+// mediaextra.go：作品库、导出/缝合任务、文件浏览、皮肤、字体、音频与清理。
+// 导出任务真实调用 ffmpeg，进度来自 ffmpeg -progress，成品写入 LibDir 并生成 .meta.json。
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	sentryconfig "github.com/chyou38/tslsentry-go/internal/sentry/config"
+)
+
+type exportJob struct {
+	ID    string
+	State string // running / done / error
+	Pct   int
+	Err   string
+	File  string
+	Title string
+	Push  bool
+	mu    sync.Mutex
+}
+
+func (j *exportJob) set(state string, pct int, err, file string) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.State, j.Pct, j.Err, j.File = state, pct, err, file
+}
+
+func (j *exportJob) snap() map[string]any {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	out := map[string]any{"id": j.ID, "state": j.State, "pct": j.Pct, "err": j.Err,
+		"f": j.File, "title": j.Title}
+	if j.State == "done" && j.File != "" {
+		out["url"] = "/api/library/dl?f=" + j.File
+	}
+	return out
+}
+
+func (s *Server) jobAdd(title string, push bool) *exportJob {
+	j := &exportJob{ID: fmt.Sprintf("%d", time.Now().UnixNano()), State: "running", Title: title, Push: push}
+	s.jobsMu.Lock()
+	if s.jobs == nil {
+		s.jobs = map[string]*exportJob{}
+	}
+	s.jobs[j.ID] = j
+	// 只保留最近 50 个任务快照
+	if len(s.jobs) > 50 {
+		ids := make([]string, 0, len(s.jobs))
+		for id := range s.jobs {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		for _, id := range ids[:len(ids)-50] {
+			delete(s.jobs, id)
+		}
+	}
+	s.jobsMu.Unlock()
+	return j
+}
+
+func (s *Server) jobGet(id string) *exportJob {
+	s.jobsMu.Lock()
+	defer s.jobsMu.Unlock()
+	return s.jobs[id]
+}
+
+// ---------- 作品库 ----------
+
+func (s *Server) libEnsure() {
+	_ = os.MkdirAll(s.Cfg.LibDir, 0o755)
+}
+
+func (s *Server) libTTLDays() int {
+	st := s.Settings.Load()
+	if st.LibTTLDays < 1 || st.LibTTLDays > 180 {
+		return 7
+	}
+	return st.LibTTLDays
+}
+
+func (s *Server) libItems() []map[string]any {
+	s.libEnsure()
+	items := []map[string]any{}
+	ents, _ := os.ReadDir(s.Cfg.LibDir)
+	for _, e := range ents {
+		if !strings.HasSuffix(e.Name(), ".meta.json") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(s.Cfg.LibDir, e.Name()))
+		if err != nil {
+			continue
+		}
+		var m map[string]any
+		if json.Unmarshal(data, &m) != nil {
+			continue
+		}
+		f, _ := m["f"].(string)
+		if f == "" {
+			f = strings.TrimSuffix(e.Name(), ".meta.json") + ".mp4"
+		}
+		p := filepath.Join(s.Cfg.LibDir, f)
+		st, err := os.Stat(p)
+		if err != nil {
+			continue
+		}
+		m["f"] = f
+		m["size"] = st.Size()
+		if _, ok := m["ts"]; !ok {
+			m["ts"] = st.ModTime().Unix()
+		}
+		items = append(items, m)
+	}
+	sort.Slice(items, func(i, j int) bool {
+		return intVal(items[i]["ts"]) > intVal(items[j]["ts"])
+	})
+	return items
+}
+
+func (s *Server) libCleanup() {
+	ttl := int64(s.libTTLDays()) * 86400
+	now := time.Now().Unix()
+	ents, _ := os.ReadDir(s.Cfg.LibDir)
+	for _, e := range ents {
+		if !strings.HasSuffix(e.Name(), ".mp4") {
+			continue
+		}
+		p := filepath.Join(s.Cfg.LibDir, e.Name())
+		st, err := os.Stat(p)
+		if err != nil {
+			continue
+		}
+		if now-st.ModTime().Unix() > ttl {
+			_ = os.Remove(p)
+			_ = os.Remove(filepath.Join(s.Cfg.LibDir, strings.TrimSuffix(e.Name(), ".mp4")+".meta.json"))
+		}
+	}
+}
+
+func (s *Server) libAPI(w http.ResponseWriter, r *http.Request) {
+	s.libCleanup()
+	items := s.libItems()
+	total := int64(0)
+	for _, it := range items {
+		total += int64(intVal(it["size"]))
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "items": items, "total": total,
+		"ttl_days": s.libTTLDays(), "ttl_max": 180, "limit": int64(20 << 30)})
+}
+
+func (s *Server) libPick(r *http.Request, key string) (string, string, bool) {
+	f := safeBase(r.URL.Query().Get(key))
+	if f == "" || !strings.HasSuffix(strings.ToLower(f), ".mp4") {
+		return "", "", false
+	}
+	p := filepath.Join(s.Cfg.LibDir, f)
+	if _, err := os.Stat(p); err != nil {
+		return "", "", false
+	}
+	return p, f, true
+}
+
+func (s *Server) libDL(w http.ResponseWriter, r *http.Request) {
+	p, f, ok := s.libPick(r, "f")
+	if !ok {
+		writeJSON(w, 404, map[string]any{"ok": false, "msg": "作品不存在"})
+		return
+	}
+	w.Header().Set("Content-Disposition", `attachment; filename="`+safeName(f)+`"`)
+	http.ServeFile(w, r, p)
+}
+
+func (s *Server) libDel(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		F string `json:"f"`
+	}
+	if err := readJSONBody(r, &body, 1<<20); err != nil {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "参数错误"})
+		return
+	}
+	f := safeBase(body.F)
+	if f == "" || !strings.HasSuffix(strings.ToLower(f), ".mp4") {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "参数错误"})
+		return
+	}
+	_ = os.Remove(filepath.Join(s.Cfg.LibDir, f))
+	_ = os.Remove(filepath.Join(s.Cfg.LibDir, strings.TrimSuffix(f, ".mp4")+".meta.json"))
+	writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+func (s *Server) libTTL(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Days float64 `json:"days"`
+	}
+	if err := readJSONBody(r, &body, 1<<20); err != nil {
+		writeJSON(w, 400, map[string]any{"ok": false, "msg": "参数错误"})
+		return
+	}
+	d := int(body.Days)
+	if d < 1 || d > 180 {
+		writeJSON(w, 400, map[string]any{"ok": false, "msg": "保留天数须为 1~180"})
+		return
+	}
+	if _, err := s.Settings.Save(func(st *sentryconfig.Settings) { st.LibTTLDays = d }); err != nil {
+		writeJSON(w, 500, map[string]any{"ok": false, "msg": err.Error()})
+		return
+	}
+	s.libCleanup()
+	writeJSON(w, 200, map[string]any{"ok": true, "days": d})
+}
+
+func (s *Server) libThumb(w http.ResponseWriter, r *http.Request) {
+	p, f, ok := s.libPick(r, "f")
+	if !ok {
+		writeJSON(w, 404, map[string]any{"ok": false, "msg": "作品不存在"})
+		return
+	}
+	tdir := filepath.Join(s.Cfg.LibDir, ".thumbs")
+	_ = os.MkdirAll(tdir, 0o755)
+	tp := filepath.Join(tdir, f+".jpg")
+	if st, err := os.Stat(tp); err == nil {
+		if src, err := os.Stat(p); err == nil && st.ModTime().After(src.ModTime()) {
+			http.ServeFile(w, r, tp)
+			return
+		}
+	}
+	cmd := exec.Command(s.Cfg.FFmpeg, "-y", "-ss", "1", "-i", p, "-frames:v", "1",
+		"-vf", "scale=480:-2", "-q:v", "3", tp)
+	if err := cmd.Run(); err != nil {
+		writeJSON(w, 500, map[string]any{"ok": false, "msg": "缩略图生成失败"})
+		return
+	}
+	w.Header().Set("Cache-Control", "public, max-age=3600")
+	http.ServeFile(w, r, tp)
+}
+
+func (s *Server) libPush(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		F string `json:"f"`
+	}
+	if err := readJSONBody(r, &body, 1<<20); err != nil {
+		writeJSON(w, 400, map[string]any{"ok": false, "msg": "参数错误"})
+		return
+	}
+	f := safeBase(body.F)
+	if f == "" {
+		writeJSON(w, 400, map[string]any{"ok": false, "msg": "参数错误"})
+		return
+	}
+	base := strings.TrimRight(strVal(s.notifyLoad()["public_url"]), "/")
+	link := ""
+	if base != "" {
+		link = base + "/api/library/dl?f=" + url.QueryEscape(f)
+	}
+	text := "TSL哨兵云 作品：" + strings.ReplaceAll(strings.TrimSuffix(f, ".mp4"), "_", " ")
+	if link != "" {
+		text += "\n" + link
+	}
+	if err := s.feishuSendText(text); err != nil {
+		writeJSON(w, 200, map[string]any{"ok": false, "msg": err.Error()})
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "msg": "已推送到飞书"})
+}
+
+func probeDuration(ffprobe, p string) int {
+	out, err := exec.Command(ffprobe, "-v", "error", "-show_entries", "format=duration",
+		"-of", "default=nw=1:nk=1", p).Output()
+	if err != nil {
+		return 0
+	}
+	f, _ := strconv.ParseFloat(strings.TrimSpace(string(out)), 64)
+	return int(f + 0.5)
+}
+
+// ---------- 导出/缝合 ----------
+
+var camOrder = []string{"front", "back", "left_repeater", "right_repeater", "left_pillar", "right_pillar"}
+var camNames = map[string]string{"front": "前视", "back": "后视", "left_repeater": "左B柱",
+	"right_repeater": "右B柱", "left_pillar": "左前翼", "right_pillar": "右前翼"}
+
+func camOfFile(name string) string {
+	base := strings.TrimSuffix(filepath.Base(name), filepath.Ext(name))
+	for _, c := range camOrder {
+		if strings.HasSuffix(base, "-"+c) {
+			return c
+		}
+	}
+	return ""
+}
+
+func (s *Server) eventFiles(cat, name string, cams []string, explicit []string) []string {
+	dir := filepath.Join(s.Cfg.CacheDir, safeBase(cat), safeBase(name))
+	var all []string
+	if len(explicit) > 0 {
+		for _, f := range explicit {
+			b := safeBase(f)
+			if b != "" {
+				all = append(all, filepath.Join(dir, b))
+			}
+		}
+	} else {
+		ents, _ := os.ReadDir(dir)
+		for _, e := range ents {
+			if !e.IsDir() && strings.HasSuffix(strings.ToLower(e.Name()), ".mp4") {
+				all = append(all, filepath.Join(dir, e.Name()))
+			}
+		}
+	}
+	if len(cams) == 0 {
+		cams = camOrder
+	}
+	want := map[string]bool{}
+	for _, c := range cams {
+		want[c] = true
+	}
+	var out []string
+	for _, p := range all {
+		if _, err := os.Stat(p); err != nil {
+			continue
+		}
+		c := camOfFile(p)
+		if c != "" && !want[c] {
+			continue
+		}
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func qualityWidth(q string) int {
+	switch q {
+	case "1080p":
+		return 1920
+	case "720p":
+		return 1280
+	case "480p":
+		return 854
+	case "360p":
+		return 640
+	}
+	return 0
+}
+
+func layoutFor(n int) string {
+	switch n {
+	case 1:
+		return "0_0"
+	case 2:
+		return "0_0|w0_0"
+	case 3:
+		return "0_0|w0_0|w0+w1_0"
+	case 4:
+		return "0_0|w0_0|0_h0|w0_h0"
+	case 5:
+		return "0_0|w0_0|w0+w1_0|0_h0|w0_h0"
+	default:
+		return "0_0|w0_0|w0+w1_0|0_h0|w0_h0|w0+w1_h0"
+	}
+}
+
+func (s *Server) buildExport(inputs []string, out string, q string, wm bool, job *exportJob) error {
+	if len(inputs) == 0 {
+		return fmt.Errorf("没有可导出的片段")
+	}
+	w := qualityWidth(q)
+	if len(inputs) == 1 && !wm {
+		args := []string{"-y", "-i", inputs[0], "-map", "0:v:0", "-map", "0:a?",
+			"-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p"}
+		if w > 0 {
+			args = append(args, "-vf", fmt.Sprintf("scale=%d:-2", w))
+		}
+		args = append(args, "-movflags", "+faststart", out)
+		return s.runFFmpeg(args, job, 0)
+	}
+	args := []string{"-y"}
+	for _, p := range inputs {
+		args = append(args, "-i", p)
+	}
+	var fc []string
+	for i := range inputs {
+		if w > 0 {
+			fc = append(fc, fmt.Sprintf("[%d:v]scale=%d:-2,setsar=1[v%d]", i, w/2, i))
+		} else {
+			fc = append(fc, fmt.Sprintf("[%d:v]scale=480:270,setsar=1[v%d]", i, i))
+		}
+	}
+	labels := ""
+	for i := range inputs {
+		labels += fmt.Sprintf("[v%d]", i)
+	}
+	if len(inputs) == 1 {
+		fc = append(fc, fmt.Sprintf("%snull[vout]", labels))
+	} else {
+		fc = append(fc, fmt.Sprintf("%sxstack=inputs=%d:layout=%s[vout]", labels, len(inputs), layoutFor(len(inputs))))
+	}
+	if wm {
+		font := s.findFont()
+		if font == "" {
+			return fmt.Errorf("设备缺少中文字体, 水印烧不进去: 请先在设置里安装字体")
+		}
+		txt := "TSL哨兵云 " + time.Now().Format("2006-01-02 15:04:05")
+		fc = append(fc, fmt.Sprintf("[vout]drawtext=fontfile='%s':text='%s':x=20:y=h-56:fontsize=28:fontcolor=white:box=1:boxcolor=0x00000088[vwm]",
+			strings.ReplaceAll(font, "'", ""), txt))
+		args = append(args, "-filter_complex", strings.Join(fc, ";"), "-map", "[vwm]", "-map", "0:a?")
+	} else {
+		args = append(args, "-filter_complex", strings.Join(fc, ";"), "-map", "[vout]", "-map", "0:a?")
+	}
+	args = append(args, "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p",
+		"-c:a", "aac", "-movflags", "+faststart", out)
+	return s.runFFmpeg(args, job, 0)
+}
+
+func (s *Server) runFFmpeg(args []string, job *exportJob, totalSec float64) error {
+	cmd := exec.Command(s.Cfg.FFmpeg, args...)
+	cmd.Env = os.Environ()
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() {
+		sc := bufio.NewScanner(stdout)
+		for sc.Scan() {
+			line := sc.Text()
+			if !strings.HasPrefix(line, "out_time_ms=") || totalSec <= 0 || job == nil {
+				continue
+			}
+			ms, _ := strconv.ParseFloat(strings.TrimPrefix(line, "out_time_ms="), 64)
+			pct := int(ms / 1e6 / totalSec * 100)
+			if pct > 0 && pct < 100 {
+				job.mu.Lock()
+				job.Pct = pct
+				job.mu.Unlock()
+			}
+		}
+	}()
+	err = cmd.Wait()
+	if err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if len(msg) > 500 {
+			msg = msg[len(msg)-500:]
+		}
+		return fmt.Errorf("%v: %s", err, msg)
+	}
+	return nil
+}
+
+func ffprobeDur(ffprobe string, files []string) float64 {
+	total := 0.0
+	for _, f := range files {
+		out, err := exec.Command(ffprobe, "-v", "error", "-show_entries", "format=duration",
+			"-of", "default=nw=1:nk=1", f).Output()
+		if err == nil {
+			v, _ := strconv.ParseFloat(strings.TrimSpace(string(out)), 64)
+			total += v
+		}
+	}
+	return total
+}
+
+func (s *Server) startExport(cat, name string, cams []string, files []string, wm bool, q string, push bool, title string) *exportJob {
+	job := s.jobAdd(title, push)
+	go func() {
+		inputs := s.eventFiles(cat, name, cams, files)
+		if len(inputs) == 0 {
+			job.set("error", 0, "没有可导出的片段", "")
+			return
+		}
+		s.libEnsure()
+		base := safeBase(name)
+		if base == "" {
+			base = "export"
+		}
+		fn := fmt.Sprintf("%s_%s_%d.mp4", base, strings.Join(cams, "-"), time.Now().Unix())
+		if len(cams) == 0 {
+			fn = fmt.Sprintf("%s_%d.mp4", base, time.Now().Unix())
+		}
+		out := filepath.Join(s.Cfg.LibDir, fn)
+		dur := ffprobeDur(s.Cfg.FFprobe, inputs)
+		if err := s.buildExport(inputs, out, q, wm, job); err != nil {
+			job.set("error", 0, err.Error(), "")
+			return
+		}
+		si, _ := os.Stat(out)
+		meta := map[string]any{"f": fn, "name": strings.ReplaceAll(base, "_", " "), "ts": time.Now().Unix(),
+			"cams": cams, "dur": int(dur + 0.5), "size": si.Size(), "cat": cat, "q": q}
+		data, _ := json.Marshal(meta)
+		_ = os.WriteFile(filepath.Join(s.Cfg.LibDir, strings.TrimSuffix(fn, ".mp4")+".meta.json"), data, 0o644)
+		job.set("done", 100, "", fn)
+		if push {
+			link := ""
+			if base := strings.TrimRight(strVal(s.notifyLoad()["public_url"]), "/"); base != "" {
+				link = base + "/api/library/dl?f=" + url.QueryEscape(fn)
+			}
+			_ = s.feishuSendText("TSL哨兵云 合成完成：" + strings.ReplaceAll(base, "_", " ") + "\n" + link)
+		}
+	}()
+	return job
+}
+
+func (s *Server) exportBurn(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Cat   string   `json:"cat"`
+		Name  string   `json:"name"`
+		Cams  []string `json:"cams"`
+		WM    bool     `json:"wm"`
+		Files []string `json:"files"`
+		Push  int      `json:"push"`
+		Q     string   `json:"q"`
+	}
+	if err := readJSONBody(r, &body, 1<<20); err != nil {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "参数错误"})
+		return
+	}
+	if body.Cat == "" || body.Name == "" {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "参数错误"})
+		return
+	}
+	if body.Q == "" {
+		body.Q = "720p"
+	}
+	title := "合成导出 · " + body.Name
+	j := s.startExport(body.Cat, body.Name, body.Cams, body.Files, body.WM, body.Q, body.Push == 1, title)
+	writeJSON(w, 200, map[string]any{"ok": true, "id": j.ID})
+}
+
+func (s *Server) stitch(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Cat   string   `json:"cat"`
+		Name  string   `json:"name"`
+		Cams  []string `json:"cams"`
+		Files []string `json:"files"`
+		Push  bool     `json:"push"`
+	}
+	if err := readJSONBody(r, &body, 1<<20); err != nil {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "参数错误"})
+		return
+	}
+	j := s.startExport(body.Cat, body.Name, body.Cams, body.Files, false, "1080p", body.Push, "缝合 · "+body.Name)
+	writeJSON(w, 200, map[string]any{"ok": true, "id": j.ID})
+}
+
+func (s *Server) shareBuild(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Cat   string   `json:"cat"`
+		Name  string   `json:"name"`
+		Cam   string   `json:"cam"`
+		Files []string `json:"files"`
+	}
+	if err := readJSONBody(r, &body, 1<<20); err != nil {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "参数错误"})
+		return
+	}
+	if body.Cam == "" || len(body.Files) == 0 {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "参数错误"})
+		return
+	}
+	j := s.startExport(body.Cat, body.Name, []string{body.Cam}, body.Files, false, "720p", false, "分享 · "+body.Name)
+	writeJSON(w, 200, map[string]any{"ok": true, "id": j.ID})
+}
+
+func (s *Server) stitchStatus(w http.ResponseWriter, r *http.Request) {
+	j := s.jobGet(r.URL.Query().Get("id"))
+	if j == nil {
+		writeJSON(w, 404, map[string]any{"state": "error", "err": "任务不存在"})
+		return
+	}
+	writeJSON(w, 200, j.snap())
+}
+
+func (s *Server) stitchDL(w http.ResponseWriter, r *http.Request) {
+	j := s.jobGet(r.URL.Query().Get("id"))
+	if j == nil {
+		writeJSON(w, 404, map[string]any{"ok": false, "msg": "任务不存在"})
+		return
+	}
+	j.mu.Lock()
+	state, f := j.State, j.File
+	j.mu.Unlock()
+	if state != "done" || f == "" {
+		writeJSON(w, 409, map[string]any{"ok": false, "msg": "任务尚未完成"})
+		return
+	}
+	p := filepath.Join(s.Cfg.LibDir, f)
+	w.Header().Set("Content-Disposition", `attachment; filename="`+safeName(f)+`"`)
+	http.ServeFile(w, r, p)
+}
+
+// /api/export/<cat>/<name>?cams=front,back：同步生成并直接下载（Python 版行为）。
+func (s *Server) exportStream(w http.ResponseWriter, r *http.Request) {
+	rest := strings.TrimPrefix(r.URL.Path, "/api/export/")
+	parts := strings.SplitN(rest, "/", 2)
+	if len(parts) != 2 {
+		writeJSON(w, 404, map[string]any{"ok": false, "msg": "路径错误"})
+		return
+	}
+	cat, _ := url.PathUnescape(parts[0])
+	name, _ := url.PathUnescape(parts[1])
+	var cams []string
+	for _, c := range strings.Split(r.URL.Query().Get("cams"), ",") {
+		if strings.TrimSpace(c) != "" {
+			cams = append(cams, strings.TrimSpace(c))
+		}
+	}
+	q := r.URL.Query().Get("q")
+	if q == "" {
+		q = "orig"
+	}
+	inputs := s.eventFiles(cat, name, cams, nil)
+	if len(inputs) == 0 {
+		writeJSON(w, 404, map[string]any{"ok": false, "msg": "没有可导出的片段"})
+		return
+	}
+	tmp, err := os.CreateTemp(s.Cfg.CompPartDir, "export-*.mp4")
+	if err != nil {
+		tmp, _ = os.CreateTemp("", "export-*.mp4")
+	}
+	if tmp == nil {
+		writeJSON(w, 500, map[string]any{"ok": false, "msg": "无法创建临时文件"})
+		return
+	}
+	tmp.Close()
+	defer os.Remove(tmp.Name())
+	if err := s.buildExport(inputs, tmp.Name(), q, false, nil); err != nil {
+		writeJSON(w, 500, map[string]any{"ok": false, "msg": err.Error()})
+		return
+	}
+	http.ServeFile(w, r, tmp.Name())
+}
+
+// ---------- 皮肤 ----------
+
+func (s *Server) activeSkin() string {
+	data, err := os.ReadFile(filepath.Join(s.skinDir(), "active.json"))
+	if err != nil {
+		return ""
+	}
+	var v struct {
+		Skin string `json:"skin"`
+	}
+	_ = json.Unmarshal(data, &v)
+	return v.Skin
+}
+
+func (s *Server) skins(w http.ResponseWriter, r *http.Request) {
+	_ = os.MkdirAll(s.skinDir(), 0o755)
+	names := []string{}
+	ents, _ := os.ReadDir(s.skinDir())
+	for _, e := range ents {
+		if !e.IsDir() && e.Name() != "active.json" {
+			names = append(names, e.Name())
+		}
+	}
+	sort.Strings(names)
+	writeJSON(w, 200, map[string]any{"skins": names, "active": s.activeSkin()})
+}
+
+func (s *Server) skinActive(w http.ResponseWriter, r *http.Request) {
+	name := safeBase(s.activeSkin())
+	p := filepath.Join(s.skinDir(), name)
+	if name == "" || !strings.HasSuffix(strings.ToLower(name), ".css") {
+		w.Header().Set("Content-Type", "text/css; charset=utf-8")
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if _, err := os.Stat(p); err != nil {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	w.Header().Set("Content-Type", "text/css; charset=utf-8")
+	http.ServeFile(w, r, p)
+}
+
+func (s *Server) skinActivate(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name string `json:"name"`
+	}
+	if err := readJSONBody(r, &body, 1<<20); err != nil {
+		writeJSON(w, 400, map[string]any{"ok": false, "msg": "参数错误"})
+		return
+	}
+	name := safeBase(body.Name)
+	if name == "" || !strings.HasSuffix(strings.ToLower(name), ".css") {
+		writeJSON(w, 404, map[string]any{"ok": false, "msg": "皮肤不存在"})
+		return
+	}
+	if _, err := os.Stat(filepath.Join(s.skinDir(), name)); err != nil {
+		writeJSON(w, 404, map[string]any{"ok": false, "msg": "皮肤不存在"})
+		return
+	}
+	_ = os.MkdirAll(s.skinDir(), 0o755)
+	data, _ := json.Marshal(map[string]string{"skin": name})
+	_ = os.WriteFile(filepath.Join(s.skinDir(), "active.json"), data, 0o644)
+	writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+func (s *Server) skinDelete(w http.ResponseWriter, r *http.Request) {
+	name := safeBase(strings.TrimPrefix(r.URL.Path, "/api/skin/"))
+	if name == "" {
+		writeJSON(w, 404, map[string]any{"ok": false})
+		return
+	}
+	_ = os.Remove(filepath.Join(s.skinDir(), name))
+	if s.activeSkin() == name {
+		_ = os.Remove(filepath.Join(s.skinDir(), "active.json"))
+	}
+	writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+func (s *Server) skinMedia(w http.ResponseWriter, r *http.Request) {
+	name := safeBase(strings.TrimPrefix(r.URL.Path, "/skin-media/"))
+	p := filepath.Join(s.skinDir(), name)
+	if name == "" {
+		w.WriteHeader(404)
+		return
+	}
+	http.ServeFile(w, r, p)
+}
+
+func (s *Server) uploadSkin(w http.ResponseWriter, r *http.Request) {
+	fn, data, _, err := s.readMultipart(r, 3<<20)
+	if err != nil {
+		writeJSON(w, 400, map[string]any{"ok": false, "msg": err.Error()})
+		return
+	}
+	name := safeBase(fn)
+	lower := strings.ToLower(name)
+	if name == "" || !(strings.HasSuffix(lower, ".css") || strings.HasSuffix(lower, ".jpg") ||
+		strings.HasSuffix(lower, ".jpeg") || strings.HasSuffix(lower, ".png") || strings.HasSuffix(lower, ".webp")) {
+		writeJSON(w, 400, map[string]any{"ok": false, "msg": "仅支持 css/jpg/png/webp"})
+		return
+	}
+	_ = os.MkdirAll(s.skinDir(), 0o755)
+	if err := os.WriteFile(filepath.Join(s.skinDir(), name), data, 0o644); err != nil {
+		writeJSON(w, 500, map[string]any{"ok": false, "msg": err.Error()})
+		return
+	}
+	activated := false
+	if strings.HasSuffix(lower, ".css") {
+		sd, _ := json.Marshal(map[string]string{"skin": name})
+		_ = os.WriteFile(filepath.Join(s.skinDir(), "active.json"), sd, 0o644)
+		activated = true
+	}
+	msg := "图片已上传，请在 CSS 中用 /skin-media/" + name
+	if activated {
+		msg = "皮肤已上传并应用"
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "msg": msg, "name": name, "activated": activated})
+}
+
+// ---------- 字体 ----------
+
+func (s *Server) findFont() string {
+	dirs := []string{s.fontDir(), "/usr/share/fonts", "/usr/lib/fonts", "/usr/local/share/fonts"}
+	for _, d := range dirs {
+		var found string
+		filepath.WalkDir(d, func(p string, e os.DirEntry, err error) error {
+			if err != nil || found != "" {
+				return nil
+			}
+			if e.IsDir() {
+				return nil
+			}
+			if hasExt(e.Name(), ".ttf", ".otf", ".ttc") {
+				if st, err := e.Info(); err == nil && st.Size() >= 20000 && fontHasCJK(p) {
+					found = p
+					return filepath.SkipAll
+				}
+			}
+			return nil
+		})
+		if found != "" {
+			return found
+		}
+	}
+	return ""
+}
+
+// fontHasCJK 通过 fontconfig 的 cmap 检查字体是否覆盖「中/车/刹」三个常用汉字。
+func fontHasCJK(p string) bool {
+	out, err := exec.Command("fc-query", "--format=%{charset}", p).Output()
+	if err != nil {
+		name := strings.ToLower(filepath.Base(p))
+		return strings.Contains(name, "notosanssc") || strings.Contains(name, "sourcehan") ||
+			strings.Contains(name, "wqy") || strings.Contains(name, "cjk")
+	}
+	chars := []rune{'中', '车', '刹'}
+	for _, r := range chars {
+		cp := int(r)
+		ok := false
+		for _, tok := range strings.Fields(string(out)) {
+			if strings.Contains(tok, "-") {
+				p := strings.SplitN(tok, "-", 2)
+				a, _ := strconv.ParseInt(p[0], 16, 32)
+				b, _ := strconv.ParseInt(p[1], 16, 32)
+				if int64(cp) >= a && int64(cp) <= b {
+					ok = true
+					break
+				}
+			} else if v, err := strconv.ParseInt(tok, 16, 32); err == nil && int(v) == cp {
+				ok = true
+				break
+			}
+		}
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Server) fontInfo(w http.ResponseWriter, r *http.Request) {
+	p := s.findFont()
+	info := map[string]any{"ok": p != "", "path": p, "name": "", "size": 0, "dir": s.fontDir(), "install_dir": s.fontDir()}
+	if p != "" {
+		if st, err := os.Stat(p); err == nil {
+			info["name"], info["size"], info["dir"] = filepath.Base(p), st.Size(), filepath.Dir(p)
+		}
+	}
+	writeJSON(w, 200, info)
+}
+
+func (s *Server) fontDownload(w http.ResponseWriter, r *http.Request) {
+	_ = os.MkdirAll(s.fontDir(), 0o755)
+	dst := filepath.Join(s.fontDir(), "NotoSansSC.ttf")
+	srcs := []string{
+		"https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/notosanssc/NotoSansSC%5Bwght%5D.ttf",
+		"https://gcore.jsdelivr.net/gh/google/fonts@main/ofl/notosanssc/NotoSansSC%5Bwght%5D.ttf",
+		"https://raw.githubusercontent.com/google/fonts/main/ofl/notosanssc/NotoSansSC%5Bwght%5D.ttf",
+	}
+	var lastErr string
+	for _, u := range srcs {
+		resp, err := (&http.Client{Timeout: 180 * time.Second}).Get(u)
+		if err != nil {
+			lastErr = err.Error()
+			continue
+		}
+		if resp.StatusCode != 200 {
+			lastErr = fmt.Sprintf("HTTP %d", resp.StatusCode)
+			resp.Body.Close()
+			continue
+		}
+		tmp := dst + ".part"
+		f, err := os.Create(tmp)
+		if err != nil {
+			resp.Body.Close()
+			lastErr = err.Error()
+			continue
+		}
+		n, err := io.Copy(f, resp.Body)
+		resp.Body.Close()
+		f.Close()
+		if err != nil || n < 2<<20 {
+			_ = os.Remove(tmp)
+			lastErr = "下载内容不完整"
+			continue
+		}
+		if err := os.Rename(tmp, dst); err != nil {
+			lastErr = err.Error()
+			continue
+		}
+		writeJSON(w, 200, map[string]any{"ok": true, "msg": fmt.Sprintf("字体已安装 (%.1fMB)", float64(n)/(1<<20))})
+		return
+	}
+	writeJSON(w, 500, map[string]any{"ok": false, "msg": "字体下载失败: " + lastErr})
+}
+
+func (s *Server) fontUpload(w http.ResponseWriter, r *http.Request) {
+	name, data, _, err := s.readMultipart(r, 100<<20)
+	if err != nil {
+		writeJSON(w, 400, map[string]any{"ok": false, "msg": err.Error()})
+		return
+	}
+	if !hasExt(name, ".ttf", ".otf", ".ttc") || len(data) < 20000 {
+		writeJSON(w, 400, map[string]any{"ok": false, "msg": "仅支持有效的 ttf/otf/ttc 字体"})
+		return
+	}
+	_ = os.MkdirAll(s.fontDir(), 0o755)
+	dst := filepath.Join(s.fontDir(), safeBase(name))
+	if err := os.WriteFile(dst, data, 0o644); err != nil {
+		writeJSON(w, 500, map[string]any{"ok": false, "msg": err.Error()})
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "msg": fmt.Sprintf("字体已安装 (%.1fMB)", float64(len(data))/(1<<20))})
+}
+
+// ---------- 音频 ----------
+
+func listFiles(dir string) []string {
+	out := []string{}
+	ents, _ := os.ReadDir(dir)
+	for _, e := range ents {
+		if !e.IsDir() {
+			out = append(out, e.Name())
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (s *Server) audioAPI(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, 200, map[string]any{"queue": listFiles(s.audioQDir()), "done": listFiles(s.audioDoneDir())})
+}
+
+func (s *Server) audioSetLock(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name string `json:"name"`
+	}
+	if err := readJSONBody(r, &body, 1<<20); err != nil {
+		writeJSON(w, 400, map[string]any{"ok": false, "msg": "参数错误"})
+		return
+	}
+	name := safeBase(body.Name)
+	if name == "" || !strings.HasSuffix(strings.ToLower(name), ".wav") {
+		writeJSON(w, 200, map[string]any{"ok": false, "msg": "锁车音必须是 WAV (mp3 只能当喇叭音效)"})
+		return
+	}
+	src := filepath.Join(s.audioQDir(), name)
+	data, err := os.ReadFile(src)
+	if err != nil {
+		writeJSON(w, 404, map[string]any{"ok": false, "msg": "文件不存在"})
+		return
+	}
+	_ = os.MkdirAll(s.audioQDir(), 0o755)
+	if err := os.WriteFile(filepath.Join(s.audioQDir(), "LockChime.wav"), data, 0o644); err != nil {
+		writeJSON(w, 500, map[string]any{"ok": false, "msg": err.Error()})
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+func (s *Server) audioDelete(w http.ResponseWriter, r *http.Request) {
+	name := safeBase(strings.TrimPrefix(r.URL.Path, "/api/audio/"))
+	if name == "" {
+		writeJSON(w, 404, map[string]any{"ok": false})
+		return
+	}
+	dir := s.audioQDir()
+	if r.URL.Query().Get("done") == "1" {
+		dir = s.audioDoneDir()
+	}
+	_ = os.Remove(filepath.Join(dir, name))
+	writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+func (s *Server) uploadAudio(w http.ResponseWriter, r *http.Request) {
+	name, data, _, err := s.readMultipart(r, 3<<20)
+	if err != nil {
+		writeJSON(w, 400, map[string]any{"ok": false, "msg": err.Error()})
+		return
+	}
+	if !hasExt(name, ".wav", ".mp3") || len(data) == 0 {
+		writeJSON(w, 400, map[string]any{"ok": false, "msg": "仅支持 wav/mp3"})
+		return
+	}
+	if len(data) > 1<<20 {
+		writeJSON(w, 400, map[string]any{"ok": false, "msg": "车机要求单个音频 <1MB, 请裁剪后重试"})
+		return
+	}
+	_ = os.MkdirAll(s.audioQDir(), 0o755)
+	if err := os.WriteFile(filepath.Join(s.audioQDir(), name), data, 0o644); err != nil {
+		writeJSON(w, 500, map[string]any{"ok": false, "msg": err.Error()})
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "msg": "已加入队列, 缓存同步时写入车机U盘"})
+}
+
+// ---------- 文件浏览 / 清理 / FM ----------
+
+func (s *Server) browse(w http.ResponseWriter, r *http.Request) {
+	real, virt := s.mapArchive(r.URL.Query().Get("dir"))
+	if real == "" {
+		writeJSON(w, 404, map[string]any{"ok": false, "msg": "目录不存在或不在 /archive 内"})
+		return
+	}
+	ents, err := os.ReadDir(real)
+	if err != nil {
+		writeJSON(w, 404, map[string]any{"ok": false, "msg": "目录不存在或不在 /archive 内"})
+		return
+	}
+	dirs, files := []string{}, []map[string]any{}
+	for _, e := range ents {
+		if e.IsDir() {
+			dirs = append(dirs, e.Name())
+			continue
+		}
+		info, err := e.Info()
+		if err == nil {
+			files = append(files, map[string]any{"name": e.Name(), "size": info.Size()})
+		}
+	}
+	sort.Strings(dirs)
+	sort.Slice(files, func(i, j int) bool { return strVal(files[i]["name"]) < strVal(files[j]["name"]) })
+	writeJSON(w, 200, map[string]any{"ok": true, "dir": virt, "dirs": dirs, "files": files})
+}
+
+func (s *Server) fmAction(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Area  string   `json:"area"`
+		Op    string   `json:"op"`
+		Items []string `json:"items"`
+		Dest  string   `json:"dest"`
+		Name  string   `json:"name"`
+	}
+	if err := readJSONBody(r, &body, 1<<20); err != nil {
+		writeJSON(w, 400, map[string]any{"ok": false, "msg": "参数错误"})
+		return
+	}
+	if body.Area == "usb" {
+		writeJSON(w, 200, map[string]any{"ok": false, "msg": "车机U盘文件管理需先连接车机U盘；Go 版此功能在实机 USB 管理模式开放"})
+		return
+	}
+	if len(body.Items) == 0 || len(body.Items) > 200 {
+		writeJSON(w, 200, map[string]any{"ok": false, "msg": "没有选中任何文件或超过 200 项"})
+		return
+	}
+	var paths []string
+	for _, it := range body.Items {
+		p, _ := s.mapArchive(it)
+		if p == "" {
+			writeJSON(w, 200, map[string]any{"ok": false, "msg": "路径无效: " + it})
+			return
+		}
+		if protectedDataPath(p) {
+			writeJSON(w, 200, map[string]any{"ok": false, "msg": "系统管理目录，禁止操作: " + it})
+			return
+		}
+		paths = append(paths, p)
+	}
+	done, failed := 0, []string{}
+	switch body.Op {
+	case "delete":
+		for _, p := range paths {
+			var err error
+			if st, e := os.Stat(p); e == nil && st.IsDir() {
+				err = os.RemoveAll(p)
+			} else {
+				err = os.Remove(p)
+			}
+			if err != nil && !os.IsNotExist(err) {
+				failed = append(failed, filepath.Base(p)+": "+err.Error())
+			} else {
+				done++
+			}
+		}
+	case "rename":
+		if len(paths) != 1 {
+			writeJSON(w, 200, map[string]any{"ok": false, "msg": "重命名只能选中一项"})
+			return
+		}
+		nn := safeBase(body.Name)
+		if nn == "" {
+			writeJSON(w, 200, map[string]any{"ok": false, "msg": "新名称无效"})
+			return
+		}
+		dst := filepath.Join(filepath.Dir(paths[0]), nn)
+		if _, err := os.Lstat(dst); err == nil {
+			writeJSON(w, 200, map[string]any{"ok": false, "msg": "目标名称已存在"})
+			return
+		}
+		if err := os.Rename(paths[0], dst); err != nil {
+			writeJSON(w, 200, map[string]any{"ok": false, "msg": err.Error()})
+			return
+		}
+		done = 1
+	case "move", "copy":
+		dd, _ := s.mapArchive(body.Dest)
+		if dd == "" {
+			writeJSON(w, 200, map[string]any{"ok": false, "msg": "目标目录不存在"})
+			return
+		}
+		for _, p := range paths {
+			dst := filepath.Join(dd, filepath.Base(p))
+			if _, err := os.Lstat(dst); err == nil {
+				failed = append(failed, filepath.Base(p)+": 目标已存在")
+				continue
+			}
+			var err error
+			if body.Op == "move" {
+				err = os.Rename(p, dst)
+			} else if st, e := os.Stat(p); e == nil && st.IsDir() {
+				err = copyDir(p, dst)
+			} else {
+				err = copyFile(p, dst)
+			}
+			if err != nil {
+				failed = append(failed, filepath.Base(p)+": "+err.Error())
+			} else {
+				done++
+			}
+		}
+	default:
+		writeJSON(w, 200, map[string]any{"ok": false, "msg": "未知操作"})
+		return
+	}
+	msg := fmt.Sprintf("已完成 %d 项", done)
+	if len(failed) > 0 {
+		msg += fmt.Sprintf(", %d 项失败: %s", len(failed), strings.Join(failed, "; "))
+	}
+	writeJSON(w, 200, map[string]any{"ok": done > 0, "msg": msg, "done": done, "failed": failed})
+}
+
+func copyFile(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.Create(dst)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+	_, err = io.Copy(out, in)
+	return err
+}
+
+func copyDir(src, dst string) error {
+	return filepath.Walk(src, func(p string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(src, p)
+		target := filepath.Join(dst, rel)
+		if info.IsDir() {
+			return os.MkdirAll(target, info.Mode())
+		}
+		return copyFile(p, target)
+	})
+}
+
+func (s *Server) uploadFile(w http.ResponseWriter, r *http.Request) {
+	name, data, fields, err := s.readMultipart(r, 100<<20)
+	if err != nil {
+		writeJSON(w, 400, map[string]any{"ok": false, "msg": err.Error()})
+		return
+	}
+	if name == "" || len(data) == 0 {
+		writeJSON(w, 400, map[string]any{"ok": false, "msg": "无效的文件"})
+		return
+	}
+	dest, virt := s.mapArchive(fields["path"])
+	if fields["path"] != "" && dest == "" {
+		writeJSON(w, 400, map[string]any{"ok": false, "msg": "目标路径无效 (必须在 /archive 内)"})
+		return
+	}
+	if dest == "" {
+		dest = s.Cfg.CacheDir
+		virt = "/archive"
+	}
+	if err := os.MkdirAll(dest, 0o755); err != nil {
+		writeJSON(w, 500, map[string]any{"ok": false, "msg": err.Error()})
+		return
+	}
+	if err := os.WriteFile(filepath.Join(dest, name), data, 0o644); err != nil {
+		writeJSON(w, 500, map[string]any{"ok": false, "msg": err.Error()})
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "msg": fmt.Sprintf("已上传到 %s/%s (%d KB)", virt, name, len(data)/1024)})
+}
+
+func (s *Server) uploadUSB(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, 200, map[string]any{"ok": false, "msg": "车机U盘未连接或 Go 版 USB 挂载管理未启用；请先点「连接车机U盘」"})
+}
+
+func (s *Server) uploadBrandLogo(w http.ResponseWriter, r *http.Request) {
+	name, data, _, err := s.readMultipart(r, 3<<20)
+	if err != nil {
+		writeJSON(w, 400, map[string]any{"ok": false, "msg": err.Error()})
+		return
+	}
+	if !hasExt(name, ".png", ".jpg", ".jpeg", ".webp") {
+		writeJSON(w, 400, map[string]any{"ok": false, "msg": "仅支持 png/jpg/webp"})
+		return
+	}
+	_ = os.MkdirAll(s.Cfg.BrandDir, 0o755)
+	if err := os.WriteFile(filepath.Join(s.Cfg.BrandDir, "logo.png"), data, 0o644); err != nil {
+		writeJSON(w, 500, map[string]any{"ok": false, "msg": err.Error()})
+		return
+	}
+	_, _ = s.Settings.Save(func(st *sentryconfig.Settings) { st.BrandLogo = "logo.png" })
+	writeJSON(w, 200, map[string]any{"ok": true, "msg": "品牌图标已保存", "logo": "logo.png"})
+}
+
+func (s *Server) brandPreview(w http.ResponseWriter, r *http.Request) {
+	_, data, _, err := s.readMultipart(r, 15<<20)
+	if err != nil {
+		writeJSON(w, 400, map[string]any{"ok": false, "msg": err.Error()})
+		return
+	}
+	tmp, _ := os.CreateTemp("", "brand-*")
+	if tmp == nil {
+		writeJSON(w, 500, map[string]any{"ok": false, "msg": "无法创建临时文件"})
+		return
+	}
+	tmp.Write(data)
+	tmp.Close()
+	defer os.Remove(tmp.Name())
+	out := tmp.Name() + ".jpg"
+	defer os.Remove(out)
+	cmd := exec.Command(s.Cfg.FFmpeg, "-y", "-i", tmp.Name(), "-vf", "scale=256:-2", "-q:v", "3", out)
+	if err := cmd.Run(); err != nil {
+		writeJSON(w, 400, map[string]any{"ok": false, "msg": "图片无法解析"})
+		return
+	}
+	b, err := os.ReadFile(out)
+	if err != nil {
+		writeJSON(w, 500, map[string]any{"ok": false, "msg": "图片读取失败"})
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "data": "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(b)})
+}
+
+// ---------- 测速 / 遥测占位 ----------
+
+func (s *Server) speedtest(w http.ResponseWriter, r *http.Request) {
+	n, _ := strconv.Atoi(r.URL.Query().Get("bytes"))
+	if n <= 0 || n > 8<<20 {
+		n = 512 << 10
+	}
+	buf := make([]byte, 1024)
+	for i := range buf {
+		buf[i] = byte(i * 7)
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Cache-Control", "no-store")
+	for n > 0 {
+		c := len(buf)
+		if c > n {
+			c = n
+		}
+		if _, err := w.Write(buf[:c]); err != nil {
+			return
+		}
+		n -= c
+	}
+}
+
+func (s *Server) uptest(w http.ResponseWriter, r *http.Request) {
+	t0 := time.Now()
+	n, _ := io.Copy(io.Discard, io.LimitReader(r.Body, 32<<20))
+	ms := time.Since(t0).Milliseconds()
+	kbps := 0
+	if ms > 0 {
+		kbps = int(float64(n) * 8 / float64(ms))
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "bytes": n, "ms": ms, "kbps": kbps})
+}
+
+func (s *Server) stitchStream(w http.ResponseWriter, r *http.Request) {
+	j := s.jobGet(r.URL.Query().Get("id"))
+	if j == nil {
+		writeJSON(w, 404, map[string]any{"ok": false, "msg": "任务不存在"})
+		return
+	}
+	j.mu.Lock()
+	state, f := j.State, j.File
+	j.mu.Unlock()
+	if state != "done" || f == "" {
+		writeJSON(w, 409, map[string]any{"ok": false, "msg": "任务尚未完成"})
+		return
+	}
+	p := filepath.Join(s.Cfg.LibDir, f)
+	w.Header().Set("Content-Type", "video/mp4")
+	w.Header().Set("Cache-Control", "no-store")
+	http.ServeFile(w, r, p)
+}
+
+func (s *Server) stitchThumb(w http.ResponseWriter, r *http.Request) {
+	j := s.jobGet(r.URL.Query().Get("id"))
+	if j == nil {
+		http.NotFound(w, r)
+		return
+	}
+	j.mu.Lock()
+	state, f := j.State, j.File
+	j.mu.Unlock()
+	if state != "done" || f == "" {
+		http.NotFound(w, r)
+		return
+	}
+	src := filepath.Join(s.Cfg.LibDir, f)
+	out := src + ".thumb.jpg"
+	if _, err := os.Stat(out); err != nil {
+		cmd := exec.Command(s.Cfg.FFmpeg, "-y", "-hide_banner", "-loglevel", "error", "-ss", "1", "-i", src,
+			"-frames:v", "1", "-vf", "scale=480:-2", out)
+		if err := cmd.Run(); err != nil {
+			http.Error(w, "no thumb", 404)
+			return
+		}
+	}
+	w.Header().Set("Content-Type", "image/jpeg")
+	w.Header().Set("Cache-Control", "max-age=604800")
+	http.ServeFile(w, r, out)
+}

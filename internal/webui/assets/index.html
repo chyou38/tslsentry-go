@@ -1,0 +1,593 @@
+<!doctype html>
+<html lang="zh-CN" data-ui-font="medium">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta id="theme-color" name="theme-color" content="#000000">
+  <title>TeslaBox 管理中心</title>
+  <link rel="icon" href="/teslabox-logo.svg?v=20260811-2" type="image/svg+xml">
+  <link rel="stylesheet" href="/app.css?v=20260906-2">
+  <script src="/app.js?v=20260906-1" defer></script>
+</head>
+<body>
+  <main id="login-view" class="login-shell" hidden>
+    <section class="login-card" aria-labelledby="login-title">
+      <div class="login-brand">
+        <img src="/teslabox-logo.svg?v=20260811-2" alt="" width="52" height="52">
+        <div><strong>TeslaBox</strong><small>车载存储中心</small></div>
+      </div>
+      <h1 id="login-title">连接你的行车记录</h1>
+      <p class="muted">管理页面仅在本地网络中工作。请输入设备管理密码继续。</p>
+      <form id="login-form" class="login-form">
+        <label for="password">管理密码</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
+        <button type="submit" class="primary">登录</button>
+        <p id="login-error" class="form-error" role="alert"></p>
+      </form>
+    </section>
+  </main>
+
+  <main id="app-view" hidden>
+    <header class="topbar">
+      <div class="brand">
+        <button id="nav-toggle" class="brand-mark" type="button" aria-label="打开主导航" aria-expanded="false"><img src="/teslabox-logo.svg?v=20260811-2" alt="" width="36" height="36"></button>
+        <a class="brand-copy" href="/" data-page-link="dashboard"><strong>TeslaBox</strong><small>车载存储中心</small></a>
+      </div>
+      <div class="top-actions">
+        <span id="live-indicator" class="live-indicator"><i></i><span>正在连接</span></span>
+        <span id="internet-indicator" class="internet-indicator"><i></i><span>检测互联网</span></span>
+        <div class="appearance-control">
+          <button id="appearance-toggle" class="ghost appearance-toggle" type="button" aria-label="打开页面设置" aria-haspopup="true" aria-expanded="false" aria-controls="appearance-menu"><span aria-hidden="true">⚙</span></button>
+          <div id="appearance-menu" class="appearance-menu" role="group" aria-label="页面设置" hidden>
+            <div class="appearance-menu-head"><strong>页面设置</strong><small>主题、字体与兼容模式保存在当前浏览器</small></div>
+            <label for="theme-select"><span>主题</span><select id="theme-select" aria-label="页面强调色"><option value="blue">电光蓝</option><option value="green">松石绿</option><option value="red">赛车红</option></select></label>
+            <label for="settings-font-size"><span>页面字体</span><select id="settings-font-size" aria-label="调整全部页面字体大小"><option value="compact">紧凑 · 12px</option><option value="small">较小 · 13px</option><option value="medium" selected>标准 · 14px</option><option value="large">较大 · 15px</option><option value="xlarge">最大 · 16px</option></select></label>
+            <label class="appearance-compatibility" for="tesla-browser-compatibility"><span>车机兼容</span><span class="appearance-switch-row"><input id="tesla-browser-compatibility" type="checkbox"><i aria-hidden="true"></i><span>页面内选择器</span></span></label>
+            <p class="appearance-help">当特斯拉车机浏览器无法操作原生下拉框时开启。</p>
+            <div class="appearance-menu-footer"><button id="logout-button" class="ghost" type="button">退出管理页面</button></div>
+          </div>
+        </div>
+      </div>
+    </header>
+    <div id="toast-region" class="toast-region" role="status" aria-live="polite" aria-relevant="additions"></div>
+    <div id="network-loading" class="network-loading" role="status" aria-live="polite" aria-atomic="true" hidden>
+      <i class="loading-spinner" aria-hidden="true"></i><span id="network-loading-message">正在与 TeslaBox 通信…</span>
+    </div>
+    <div id="nav-backdrop" class="nav-backdrop" hidden></div>
+    <aside id="nav-drawer" class="nav-drawer" aria-label="主导航" hidden>
+      <div class="drawer-head"><span class="brand-mark static"><img src="/teslabox-logo.svg?v=20260811-2" alt="" width="36" height="36"></span><div><strong>TeslaBox</strong><small>设备管理</small></div><button id="nav-close" class="icon-button" type="button" aria-label="关闭导航">×</button></div>
+      <nav class="drawer-nav">
+        <button type="button" data-page-link="dashboard" class="active"><span>概览</span><small>设备状态与录像</small></button>
+        <button type="button" data-page-link="media"><span>媒体中心</span><small>音效、皮肤、灯光秀与音乐</small></button>
+        <button type="button" data-page-link="logs"><span>日志中心</span><small>USB、视频与系统诊断</small></button>
+        <button type="button" data-page-link="settings"><span>设置中心</span><small>WiFi、热点与电源</small></button>
+      </nav>
+      <p class="drawer-foot">TeslaBox 本地管理中心</p>
+    </aside>
+
+    <div id="dashboard-page" class="page app-page">
+      <section class="hero" aria-labelledby="status-title">
+        <div>
+          <p class="eyebrow">SYSTEM MONITOR</p>
+          <h2 id="status-title">TeslaBox 运行状态</h2>
+        </div>
+        <div class="hero-actions">
+          <label class="recording-refresh-control">录像自动刷新<select id="recording-refresh-interval" aria-label="录像索引自动刷新间隔"><option value="0">关</option><option value="15">15 秒</option><option value="30">30 秒</option><option value="60">60 秒</option></select></label>
+          <button id="refresh-button" class="secondary" type="button">立即刷新</button>
+        </div>
+      </section>
+
+      <section class="status-grid" aria-label="设备状态">
+        <article class="status-card">
+          <span>设备温度</span>
+          <strong id="temperature-value">—</strong>
+          <p id="temperature-detail" class="muted">读取中</p>
+        </article>
+        <article class="status-card">
+          <span>CPU 占用</span>
+          <strong id="cpu-value">—</strong>
+          <div class="progress" aria-hidden="true"><i id="cpu-progress"></i></div>
+          <p id="cpu-detail" class="muted">读取中</p>
+        </article>
+        <article class="status-card status-card-wide">
+          <div class="status-card-head"><span>USB 连接</span><span id="usb-badge" class="badge">检查中</span></div>
+          <strong id="usb-title">正在读取 Gadget 状态</strong>
+          <p id="usb-detail" class="muted">—</p>
+        </article>
+        <article class="status-card">
+          <span>内存占用</span>
+          <strong id="memory-value">—</strong>
+          <div class="progress" aria-hidden="true"><i id="memory-progress"></i></div>
+          <p id="memory-detail" class="muted">读取中</p>
+        </article>
+        <article class="status-card">
+          <span>系统盘占用</span>
+          <strong id="system-disk-value">—</strong>
+          <div class="progress" aria-hidden="true"><i id="system-disk-progress"></i></div>
+          <p id="system-disk-detail" class="muted">读取中</p>
+        </article>
+        <article class="status-card">
+          <span>车机虚拟盘可用</span>
+          <strong id="space-value">—</strong>
+          <div class="progress" aria-hidden="true"><i id="space-progress"></i></div>
+          <p id="space-detail" class="muted">—</p>
+        </article>
+        <article class="status-card">
+          <div class="status-card-head"><span>录像索引</span><span id="snapshot-state" class="badge">检查中</span></div>
+          <strong id="video-count">—</strong>
+          <p id="snapshot-detail" class="muted">—</p>
+        </article>
+      </section>
+
+      <section class="library" aria-labelledby="library-title">
+        <div class="section-heading">
+          <div><p class="eyebrow">MEDIA</p><h2 id="library-title">TeslaCam 录像</h2></div>
+          <div class="library-actions"><div class="view-switch" aria-label="录像时间轴方式"><button type="button" data-view="multi" class="active">多路时间轴</button><button type="button" data-view="single">单路时间轴</button></div><div class="archive-switch" aria-label="时间线归档方式"><button type="button" data-period="month" class="active">月</button><button type="button" data-period="week">周</button><button type="button" data-period="day">日</button></div><span id="result-count" class="muted">正在载入</span></div>
+        </div>
+
+        <section id="recent-recordings-section" class="recent-recordings" aria-labelledby="recent-recordings-title" hidden>
+          <div class="recent-recordings-heading"><div><p class="eyebrow">RECENT CLIPS</p><h3 id="recent-recordings-title">最近录像</h3><p class="muted">循环缓存按实际可播放时长连续拼接；中间写入间隔不会产生不可跳转的空档。</p></div></div>
+          <div id="recent-video-grid" class="recent-video-grid"></div>
+        </section>
+
+        <form id="filter-form" class="filters">
+          <label>录像类型
+            <select id="clip-type" name="clip_type">
+              <option value="">全部（已保存/哨兵）</option>
+              <option value="saved">已保存</option><option value="sentry">哨兵事件</option>
+            </select>
+          </label>
+          <label>日期<input id="date" name="date" type="date"></label>
+          <label>事件目录<input id="event" name="event" type="search" placeholder="可选，精确匹配"></label>
+          <button class="primary filter-submit" type="submit">筛选录像</button>
+          <button id="recording-delete-selected" class="recording-delete-selected" type="button">删除录像</button>
+        </form>
+
+        <div id="recording-bulk-actions" class="recording-bulk-actions" hidden>
+          <button id="recording-select-all" class="secondary recording-select-all" type="button" hidden>全选已保存/哨兵</button>
+          <span id="recording-selected-count" class="muted" hidden>点击已保存或哨兵录像进行选择</span>
+        </div>
+        <div id="notice" class="notice" role="status" aria-live="polite"></div>
+        <div id="video-grid" class="video-grid"></div>
+        <button id="load-more" class="secondary load-more" type="button" hidden>加载更多</button>
+      </section>
+    </div>
+
+    <div id="media-page" class="page media-page app-page" hidden>
+      <section class="settings-hero media-hero">
+        <div><p class="eyebrow">TESLA MEDIA</p><h1>媒体中心</h1><p class="hero-copy">展示 TeslaBox 管理的文件，以及电脑或车机直接写入的可识别媒体。上传会先安全暂存；点击应用时才写入虚拟盘。</p></div>
+        <button id="media-refresh" class="secondary" type="button">刷新媒体</button>
+      </section>
+      <div id="media-notice" class="notice" role="status" aria-live="polite"></div>
+        <div id="media-maintenance-warning" class="settings-warning">默认模式下，应用变更前必须先物理拔掉连接车机或电脑的 OTG 线。TeslaBox 会暂停 USB Gadget、写入虚拟盘并保持暂停；完成后请插回 OTG，再到日志中心执行温重启恢复。</div>
+
+      <section class="media-grid" aria-label="Tesla 媒体分类">
+        <article class="settings-card media-card">
+          <div class="media-card-head"><div><p class="eyebrow">BOOMBOX</p><h2>锁车音效</h2><p>写入 exFAT 分区根目录的 <code>Boombox/</code>。支持 MP3、WAV，最多保留 5 个。</p></div><span id="media-boombox-count" class="badge">0 个</span></div>
+          <label class="media-upload-control">选择音效<input id="media-boombox-files" type="file" accept="audio/mpeg,audio/wav,.mp3,.wav" multiple></label>
+          <button id="media-boombox-upload" class="secondary compact" type="button">暂存音效</button>
+          <div id="media-boombox-list" class="media-asset-list"><p class="empty-state">正在读取…</p></div>
+        </article>
+
+        <article class="settings-card media-card">
+          <div class="media-card-head"><div><p class="eyebrow">PAINT SHOP</p><h2>喷漆车间皮肤</h2><p>写入 <code>Wraps/</code>。上传时校验 PNG、正方形尺寸、1MB 和名称安全。</p></div><span id="media-wrap-count" class="badge">0 / 10</span></div>
+          <label class="media-upload-control">选择 PNG 皮肤<input id="media-wrap-files" type="file" accept="image/png,.png" multiple></label>
+          <button id="media-wrap-upload" class="secondary compact" type="button">暂存皮肤</button>
+          <div id="media-wrap-list" class="media-asset-list"><p class="empty-state">正在读取…</p></div>
+        </article>
+
+        <article class="settings-card media-card">
+          <div class="media-card-head"><div><p class="eyebrow">LIGHT SHOW</p><h2>自定义灯光秀</h2><p>写入 <code>LightShow/</code>。序列和音频必须同名，例如 <code>show.fseq</code> 与 <code>show.wav</code>。</p></div><span id="media-lightshow-count" class="badge">0 个</span></div>
+          <div class="media-lightshow-inputs"><label class="media-upload-control">FSEQ 序列<input id="media-lightshow-sequence" type="file" accept=".fseq"></label><label class="media-upload-control">MP3 或 WAV 音频<input id="media-lightshow-audio" type="file" accept="audio/mpeg,audio/wav,.mp3,.wav"></label></div>
+          <button id="media-lightshow-upload" class="secondary compact" type="button">暂存灯光秀</button>
+          <div id="media-lightshow-list" class="media-asset-list"><p class="empty-state">正在读取…</p></div>
+        </article>
+
+        <article id="media-music-card" class="settings-card media-card">
+          <div class="media-card-head"><div><p class="eyebrow">MUSIC</p><h2>音乐</h2><p>批量写入可选 FAT32 音乐分区。若初始化时未创建 MUSIC 分区，应用时会给出明确提示。</p></div><span id="media-music-count" class="badge">0 首</span></div>
+          <label class="media-upload-control">选择音乐<input id="media-music-files" type="file" accept="audio/mpeg,audio/wav,audio/mp4,audio/aac,audio/flac,.mp3,.wav,.m4a,.aac,.flac" multiple></label>
+          <button id="media-music-upload" class="secondary compact" type="button">暂存音乐</button>
+          <div class="media-music-browser">
+            <div class="media-music-toolbar"><div id="media-music-breadcrumb" class="media-music-breadcrumb" aria-label="当前音乐目录"></div><button id="media-music-back" class="ghost compact" type="button">返回上级</button></div>
+            <div id="media-music-list" class="media-asset-list media-music-list"><p class="empty-state">正在读取…</p></div>
+            <div id="media-music-pagination" class="media-music-pagination"><span id="media-music-page-summary" class="muted">正在读取…</span><div><button id="media-music-prev" class="ghost compact" type="button">上一页</button><button id="media-music-next" class="ghost compact" type="button">下一页</button></div></div>
+          </div>
+        </article>
+      </section>
+
+      <section class="settings-section media-apply-section" aria-labelledby="media-apply-title">
+        <div class="settings-section-heading"><div><p class="eyebrow">SAFE WRITE</p><h2 id="media-apply-title">应用到车机存储</h2></div><span id="media-apply-status" class="badge">检查中</span></div>
+        <article class="settings-card media-apply-card"><div><h3>待应用变更</h3><p id="media-apply-detail">正在读取媒体变更…</p></div><div class="media-apply-actions"><label id="media-confirm-otg-row" class="inline-check"><input id="media-confirm-otg-disconnected" type="checkbox"><span>我确认 OTG 已物理断开</span></label><button id="media-apply" class="primary" type="button">安全应用变更</button></div></article>
+      </section>
+    </div>
+
+    <div id="settings-page" class="page settings-page app-page" hidden>
+      <section class="settings-hero">
+        <div><p class="eyebrow">SETTINGS</p><h1>设置中心</h1><p class="hero-copy">管理 WiFi 无线局域网、TeslaBox 热点和设备电源。网络变更可能使当前页面断开。</p></div>
+        <button id="settings-refresh" class="secondary" type="button">刷新设置</button>
+      </section>
+      <div id="settings-notice" class="notice" role="status" aria-live="polite"></div>
+      <nav id="settings-tabs" class="settings-tabs" aria-label="设置分类"></nav>
+
+      <section class="settings-section" aria-labelledby="wifi-settings-title">
+        <div class="settings-section-heading"><div><p class="eyebrow">WIRELESS LAN</p><h2 id="wifi-settings-title">WiFi 无线局域网</h2></div></div>
+        <div class="hardware-overview" aria-label="WiFi 硬件信息">
+          <div><span>连接状态</span><strong id="wifi-status">读取中</strong></div>
+          <div><span>网络接口</span><strong id="wifi-interface">—</strong></div>
+          <div><span>MAC 地址</span><strong id="wifi-mac-address">—</strong></div>
+          <div><span>IP 地址</span><strong id="wifi-ip-address">—</strong></div>
+        </div>
+        <div id="wifi-warning" class="settings-warning" hidden></div>
+        <article class="settings-card collapsible-network-card">
+          <div class="settings-card-head"><div><h3>已保存的网络</h3><p>密码由 NetworkManager 保存，页面不会读取或显示密码。</p></div><button id="saved-network-toggle" class="secondary compact collapsible-toggle" type="button" aria-expanded="false" aria-controls="saved-network-panel">展开</button></div>
+          <div id="saved-network-panel" hidden><div id="saved-network-list" class="network-list"><p class="empty-state">正在读取…</p></div></div>
+        </article>
+        <article class="settings-card collapsible-network-card">
+          <div class="settings-card-head"><div><h3>当前可用 WiFi</h3><p>列表来自最近一次扫描；同名网络只展示信号最强的接入点。</p></div><div class="network-card-actions"><button id="wifi-scan" class="secondary compact" type="button">扫描网络</button><button id="available-network-toggle" class="secondary compact collapsible-toggle" type="button" aria-expanded="false" aria-controls="available-network-panel">展开</button></div></div>
+          <div id="available-network-panel" class="network-table-wrap" hidden>
+            <table class="network-table"><thead><tr><th>SSID</th><th>SIGNAL</th><th>BAND</th><th>SECURITY</th><th></th></tr></thead><tbody id="available-network-list"><tr><td colspan="5" class="empty-state">正在读取…</td></tr></tbody></table>
+          </div>
+        </article>
+      </section>
+
+      <section class="settings-section" aria-labelledby="ap-settings-title">
+        <div class="settings-section-heading"><div><p class="eyebrow">ACCESS POINT</p><h2 id="ap-settings-title">AP 热点</h2></div></div>
+        <div class="hardware-overview" aria-label="AP 热点硬件信息">
+          <div><span>开启状态</span><strong id="ap-status">读取中</strong></div>
+          <div><span>网络接口</span><strong id="ap-interface">—</strong></div>
+          <div><span>接口角色</span><strong id="ap-interface-role">—</strong></div>
+          <div><span>MAC 地址</span><strong id="ap-mac-address">—</strong></div>
+          <div><span>热点地址</span><strong id="ap-address">—</strong></div>
+          <div><span>互联网共享</span><strong id="ap-sharing">—</strong></div>
+          <div><span>当前频段</span><strong id="ap-active-band">—</strong></div>
+          <div><span>当前信道</span><strong id="ap-active-channel">—</strong></div>
+        </div>
+        <div id="ap-capability-notice" class="settings-warning" role="status" hidden></div>
+        <div class="power-actions"><button id="ap-repair-interface" class="secondary compact" type="button" hidden>修复 AP 接口</button></div>
+        <form id="ap-form" class="settings-card settings-form">
+          <div class="form-grid">
+            <label>热点名称（SSID）<input id="ap-ssid" maxlength="32" required></label>
+            <label>设置新密码<input id="ap-password" type="password" minlength="8" maxlength="63" autocomplete="new-password" placeholder="留空表示不修改"></label>
+            <label>首选频段<select id="ap-band"><option value="a">5 GHz</option><option value="bg">2.4 GHz</option></select></label>
+            <label>首选信道<select id="ap-channel"></select></label>
+          </div>
+          <p id="ap-channel-detail" class="muted">首选配置用于热点独立运行；受网卡并发能力约束时，当前工作信道可能跟随上游 WiFi。</p>
+          <div class="toggle-row"><label><input id="ap-enabled" type="checkbox"> 启用热点</label><label><input id="ap-autoconnect" type="checkbox"> 开机自动启动</label></div>
+          <div class="form-actions"><p class="muted">应用后手机可能需要使用新的名称或密码重新连接。</p><button class="primary" type="submit">保存并应用</button></div>
+        </form>
+      </section>
+
+      <section id="storage-settings-section" class="settings-section" aria-labelledby="storage-settings-title">
+        <div class="settings-section-heading"><div><p class="eyebrow">STORAGE</p><h2 id="storage-settings-title">外接存储</h2></div><span id="storage-status" class="badge">读取中</span></div>
+        <div class="settings-warning">初始化会擦除目标整盘。系统会列出具有稳定序列号、未被系统使用的 USB 存储设备和 NVMe 数据盘；TF 系统盘、已挂载盘、swap 盘和容量不足的盘不会列出。</div>
+        <article class="settings-card">
+          <div class="settings-card-head"><div><h3>存储设备</h3><p>已完成初始化的设备会同时登记在 TF 系统盘和数据盘内；插拔后由状态机自动解绑或恢复车机存储。</p></div><button id="storage-refresh" class="secondary compact" type="button">扫描设备</button></div>
+          <div id="storage-device-list" class="storage-device-list"><p class="empty-state">正在读取…</p></div>
+        </article>
+        <article class="settings-card power-card">
+          <div><h3>存储健康与兼容性</h3><p id="storage-benchmark-detail">性能体检会在首次初始化的空数据盘上模拟六路分钟文件写入。</p><p id="storage-fragmentation-detail">碎片诊断按需读取外层 XFS extent；日常打开设置页不会扫描整块镜像。</p></div>
+          <div class="power-actions"><button id="storage-fragmentation-check" class="secondary" type="button">检查碎片</button><button id="storage-capacity-migrate" class="secondary" type="button">优化保留空间</button></div>
+        </article>
+      </section>
+
+      <section class="settings-section" aria-labelledby="maintenance-settings-title">
+        <div class="settings-section-heading"><div><p class="eyebrow">MAINTENANCE</p><h2 id="maintenance-settings-title">媒体写入恢复方式</h2></div><span id="maintenance-status" class="badge">读取中</span></div>
+        <article class="settings-card power-card">
+          <div><h3>媒体自动断开与温重启</h3><p>启用后，录像删除会在一次维护中完成批量删除和空间回收，再自动温重启恢复 Gadget。上传文件本身只会暂存，不会触发重启。</p><p id="snapshot-reserve-detail" class="muted">正在读取快照预留空间…</p></div>
+          <div class="power-actions"><button id="snapshot-reserve-repair" class="primary" type="button">修复快照预留空间</button><button id="snapshot-reserve-cancel" class="secondary" type="button" hidden>安全放弃修复</button><button id="storage-reclaim" class="secondary" type="button">回收历史旧空间</button><button id="maintenance-auto-recovery" class="maintenance-toggle" type="button" aria-pressed="false"><i aria-hidden="true"></i><span><strong id="maintenance-toggle-title">媒体自动恢复已禁用</strong><small id="maintenance-toggle-detail">点击后启用</small></span></button></div>
+        </article>
+        <div class="settings-warning">“修复快照预留空间”只回收达到安全目标所需的空闲簇，可重复执行且不会删除录像；“回收历史旧空间”会处理全部可回收空闲簇。两项操作都必须在 Gadget 暂停的维护窗口执行。</div>
+      </section>
+
+      <section class="settings-section" aria-labelledby="export-settings-title">
+        <div class="settings-section-heading"><div><p class="eyebrow">EXPORTS</p><h2 id="export-settings-title">导出文件</h2></div><span id="export-retention-status" class="badge">读取中</span></div>
+        <article class="settings-card export-settings-card">
+          <div class="settings-card-head"><div><h3>下载后的保留方式</h3><p>导出完成后会保存在数据盘；可再次下载的历史文件会占用空间，保留数量超出时会自动清理最旧文件。</p></div></div>
+          <div class="export-retention-controls">
+            <label class="toggle-choice export-retention-choice"><input id="export-delete-after-download" type="checkbox"><span class="toggle-choice-control" aria-hidden="true"></span><span class="toggle-choice-copy"><strong>下载后自动清空</strong><small>浏览器完整接收文件后，立即释放该导出占用的空间。</small></span></label>
+            <label>否则保留最近<select id="export-retain-count" aria-label="历史导出保留数量"><option value="1">1 个</option><option value="3">3 个</option><option value="5">5 个</option><option value="8">8 个</option><option value="12">12 个</option><option value="20">20 个</option></select>导出文件</label>
+          </div>
+          <div class="form-actions"><p id="export-settings-detail" class="muted">正在读取导出策略…</p><button id="export-settings-save" class="primary" type="button">保存导出设置</button></div>
+          <div class="export-history-head"><div><h3>历史导出</h3><p>只显示仍保留在数据盘、可再次下载的文件。</p></div><button id="export-history-refresh" class="secondary compact" type="button">刷新历史</button></div>
+          <div id="export-history-list" class="export-history-list"><p class="empty-state">正在读取…</p></div>
+        </article>
+      </section>
+
+      <section class="settings-section" aria-labelledby="fan-settings-title">
+        <div class="settings-section-heading"><div><p class="eyebrow">THERMAL &amp; FAN</p><h2 id="fan-settings-title">散热与风扇</h2></div><span id="fan-status" class="badge">读取中</span></div>
+        <article class="settings-card fan-settings-card">
+          <div class="fan-live-grid"><div><span>CPU 温度</span><strong id="fan-temperature">—</strong></div><div><span>当前场景</span><strong id="fan-scene">—</strong></div><div><span>温度请求</span><strong id="fan-temperature-request">—</strong></div><div><span>最终 PWM</span><strong id="fan-output">—</strong></div></div>
+          <label class="fan-range"><span><strong>最大转速限制</strong><small>建议将最大转速控制在 0.45W 功耗以内</small></span><input id="fan-maximum" type="range" min="0" max="100" step="5" value="50"><output id="fan-maximum-output">50%</output></label>
+          <div class="fan-mode-head"><div><h3>温度转速调节</h3><p>自动使用 TeslaBox 推荐曲线；手动允许设置四个温度档位。温度与场景取较高请求后，仍需乘以上方最大转速限制。</p></div><div class="segmented-control"><button id="fan-mode-automatic" type="button">自动</button><button id="fan-mode-manual" type="button">手动</button></div></div>
+          <div id="fan-manual-levels" class="fan-levels" hidden></div>
+          <div class="fan-scenes"><h3>场景转速</h3><div id="fan-scene-controls" class="fan-scene-grid"></div></div>
+          <div class="form-actions"><p id="fan-detail" class="muted">正在读取风扇控制状态…</p><button id="fan-save" class="primary" type="button">保存风扇设置</button></div>
+        </article>
+      </section>
+
+      <section class="settings-section security-section" aria-labelledby="security-title">
+        <div class="settings-section-heading"><div><p class="eyebrow">SECURITY</p><h2 id="security-title">安全与账户</h2></div><span id="password-status" class="badge">密码已设置</span></div>
+        <article class="settings-card account-card">
+          <div><h3>管理页面密码</h3><p>修改后会立即注销其他浏览器中的旧登录会话。请使用至少 8 个字符且容易记住的独立密码。</p></div>
+          <div class="power-actions"><button id="password-change-open" class="secondary" type="button">修改密码</button></div>
+        </article>
+      </section>
+
+      <section class="settings-section update-section" aria-labelledby="update-title">
+        <div class="settings-section-heading"><div><p class="eyebrow">SIGNED UPDATE</p><h2 id="update-title">系统更新</h2></div><span id="update-status" class="badge">读取中</span></div>
+        <article class="settings-card update-card">
+          <div class="update-summary">
+            <div><h3>TeslaBox 程序</h3><p id="update-version-detail">正在读取当前版本…</p></div>
+            <div class="update-versions"><span>当前版本<strong id="update-current-version">—</strong></span><span id="update-target-label">最新版本<strong id="update-latest-version">—</strong></span></div>
+          </div>
+          <div class="update-channel-row">
+            <div><h4>更新通道</h4><p id="update-channel-detail">稳定版只接收正式发布；内测版可接收预览更新。</p></div>
+            <div class="segmented-control" role="group" aria-label="更新通道"><button id="update-channel-stable" type="button">稳定版</button><button id="update-channel-beta" type="button">内测版</button></div>
+          </div>
+          <div id="update-progress-wrap" class="update-progress" hidden><progress id="update-progress" max="100" value="0"></progress><span id="update-progress-detail">0%</span></div>
+          <div id="update-release-notes" class="update-release-notes update-release-markdown" hidden></div>
+          <p id="update-notice" class="notice" role="status" aria-live="polite" hidden></p>
+          <div class="power-actions"><button id="update-check" class="secondary" type="button">检查更新</button><button id="update-download" class="secondary" type="button" hidden>下载更新</button><button id="update-install" class="primary" type="button" hidden>安装并重启</button></div>
+          <section id="update-history-section" class="update-history" hidden>
+            <div class="update-history-head"><div><h4>指定版本</h4><p>仅列出维护者签名且当前环境允许安装的 TeslaBox 版本。</p></div><button id="update-history-load" class="secondary" type="button">查看历史版本</button></div>
+            <p id="update-history-detail" class="muted" hidden></p>
+            <div id="update-history-list" class="update-history-list" hidden></div>
+          </section>
+        </article>
+		<div class="settings-warning">更新包必须通过设备内置 Ed25519 公钥校验。正式新版可携带经过二次校验的 FFmpeg/MPP/RGA 媒体运行时；指定版本不会回退内核、驱动或 systemd，也不会主动降级媒体运行时。在线更新默认自动安全断开 USB Gadget，并在新程序健康检查通过后整机重启恢复；无需手动拔掉 OTG。</div>
+      </section>
+
+      <section class="settings-section power-section" aria-labelledby="power-title">
+        <div class="settings-section-heading"><div><p class="eyebrow">SYSTEM</p><h2 id="power-title">系统与电源</h2></div></div>
+        <article class="settings-card power-card">
+          <div><h3>设备电源</h3><p>重启或关机会停止 TeslaBox 服务并断开车机 USB。关机后需要重新断电上电才能启动。</p></div>
+          <div class="power-actions"><button id="reboot-button" class="secondary" type="button">重启设备</button><button id="shutdown-button" class="danger-button" type="button">关闭设备</button></div>
+        </article>
+      </section>
+    </div>
+
+    <div id="logs-page" class="page logs-page app-page" hidden>
+      <section class="settings-hero logs-hero">
+        <div><p class="eyebrow">DIAGNOSTICS</p><h1>日志中心</h1><p class="hero-copy">查看 USB Gadget 生命周期、视频合成、TeslaBox 服务和网络恢复日志。页面只读取预设来源，并自动隐藏常见密码与令牌字段。</p></div>
+        <div class="logs-hero-actions">
+          <button id="logs-download-report" class="primary" type="button">下载完整诊断报告</button>
+          <button id="logs-refresh" class="secondary" type="button">刷新日志</button>
+        </div>
+      </section>
+      <div id="logs-notice" class="notice" role="status" aria-live="polite"></div>
+
+      <section class="settings-section" aria-labelledby="usb-diagnostics-title">
+        <div class="settings-section-heading"><div><p class="eyebrow">USB GADGET</p><h2 id="usb-diagnostics-title">USB 识别状态</h2></div><span id="logs-usb-status" class="badge">读取中</span></div>
+        <div class="hardware-overview logs-overview" aria-label="USB Gadget 诊断摘要">
+          <div><span>枚举状态</span><strong id="logs-usb-state">—</strong></div>
+          <div><span>当前速率</span><strong id="logs-usb-speed">—</strong></div>
+          <div><span>UDC 控制器</span><strong id="logs-udc">—</strong></div>
+          <div><span>后端存储</span><strong id="logs-backing">—</strong></div>
+          <div><span>原厂 ADB Gadget</span><strong id="logs-radxa-adbd">读取中</strong></div>
+          <div><span>原厂 USB 网络</span><strong id="logs-radxa-usbnet">读取中</strong></div>
+        </div>
+        <div id="logs-usb-warning" class="settings-warning" hidden></div>
+        <div class="logs-actions usb-gadget-actions">
+          <button id="usb-gadget-disconnect" class="secondary compact" type="button">安全断开 USB Gadget</button>
+          <button id="usb-gadget-warm-restart" class="primary compact" type="button" hidden>温重启恢复</button>
+          <button id="usb-gadget-reconnect" class="secondary compact" type="button" hidden>仅准备冷启动</button>
+        </div>
+      </section>
+
+      <section class="settings-section" aria-labelledby="system-logs-title">
+        <div class="settings-section-heading logs-heading">
+          <div><p class="eyebrow">SYSTEM JOURNAL</p><h2 id="system-logs-title">系统日志</h2></div>
+          <div class="logs-actions">
+            <label>条数<select id="logs-lines"><option value="50" selected>50</option><option value="100">100</option><option value="200">200</option><option value="500">500</option></select></label>
+            <button id="logs-auto-refresh" class="state-toggle compact" type="button" aria-pressed="false"><i aria-hidden="true"></i><span>自动刷新：已关闭</span></button>
+            <button id="logs-copy" class="secondary compact" type="button">复制日志</button>
+          </div>
+        </div>
+        <div class="segmented logs-source-switch" role="group" aria-label="日志来源">
+          <button type="button" data-log-source="usb" class="active">USB 枚举</button>
+          <button type="button" data-log-source="media">视频与转码</button>
+          <button type="button" data-log-source="application">TeslaBox 服务</button>
+          <button type="button" data-log-source="network">网络与热点</button>
+        </div>
+        <aside id="logs-summary" class="logs-summary" hidden><strong>中文诊断摘要</strong><ul id="logs-summary-list"></ul><p>摘要用于快速定位常见问题；下面仍保留未经翻译的系统原文和错误码。</p></aside>
+        <article class="settings-card logs-card">
+          <div class="logs-meta" id="logs-meta">尚未读取日志</div>
+          <pre id="logs-output" class="logs-output" tabindex="0">正在读取…</pre>
+        </article>
+        <div class="settings-warning">复现问题后请尽快下载完整诊断报告；报告会同时收集当前与上一次启动的关键日志，适合直接发给维护者。内容可能包含设备名称、SSID、IP 地址和硬件标识，发送前仍请快速检查。</div>
+      </section>
+    </div>
+  </main>
+
+  <section id="wifi-modal" class="action-modal" role="dialog" aria-modal="true" aria-labelledby="wifi-modal-title" hidden>
+    <div class="action-modal-backdrop" data-close-wifi></div><form id="wifi-connect-form" class="action-modal-card"><p class="eyebrow">CONNECT</p><h2 id="wifi-modal-title">连接 WiFi</h2><p id="wifi-modal-detail" class="muted"></p><label id="wifi-password-label">WiFi 密码<input id="wifi-password" type="password" minlength="8" maxlength="63" autocomplete="new-password"></label><label class="inline-check"><input id="wifi-autoconnect" type="checkbox" checked><span>设备启动或网络恢复后自动连接</span></label><div class="modal-actions"><button class="secondary" type="button" data-close-wifi>取消</button><button class="primary" type="submit">连接</button></div></form>
+  </section>
+
+  <section id="wifi-ipv4-modal" class="action-modal" role="dialog" aria-modal="true" aria-labelledby="wifi-ipv4-modal-title" hidden>
+    <div class="action-modal-backdrop" data-close-wifi-ipv4></div>
+    <form id="wifi-ipv4-form" class="action-modal-card wifi-ipv4-form">
+      <p class="eyebrow">IPV4 SETTINGS</p><h2 id="wifi-ipv4-modal-title">WiFi IPv4 设置</h2>
+      <p id="wifi-ipv4-modal-detail" class="muted"></p>
+      <label class="wifi-ipv4-mode-field">地址获取方式<select id="wifi-ipv4-mode"><option value="dhcp">DHCP（自动获取）</option><option value="static">静态 IPv4</option></select></label>
+      <div id="wifi-ipv4-static-fields" class="form-grid wifi-ipv4-static-fields" hidden>
+        <label>IP 地址<input id="wifi-ipv4-address" inputmode="decimal" autocomplete="off" placeholder="例如 192.168.1.20"></label>
+        <label>子网掩码<input id="wifi-ipv4-mask" inputmode="decimal" autocomplete="off" placeholder="例如 255.255.255.0"></label>
+        <label>网关<input id="wifi-ipv4-gateway" inputmode="decimal" autocomplete="off" placeholder="例如 192.168.1.1"></label>
+        <label>DNS 服务器<input id="wifi-ipv4-dns" autocomplete="off" placeholder="多个地址用逗号分隔"></label>
+      </div>
+      <p class="muted wifi-ipv4-help">配置按当前已保存的 WiFi 网络单独记忆。修改当前连接的地址会让本页面短暂断开，请通过新 IP 或 TeslaBox 热点重新访问。</p>
+      <div class="modal-actions"><button class="secondary" type="button" data-close-wifi-ipv4>取消</button><button class="primary" type="submit">保存 IPv4 设置</button></div>
+    </form>
+  </section>
+
+  <section id="confirm-modal" class="action-modal" role="dialog" aria-modal="true" aria-labelledby="confirm-title" hidden>
+    <div class="action-modal-backdrop" data-close-confirm></div><div class="action-modal-card"><p class="eyebrow">CONFIRM</p><h2 id="confirm-title">确认操作</h2><p id="confirm-message" class="muted"></p><div class="modal-actions"><button class="secondary" type="button" data-close-confirm>取消</button><button id="confirm-submit" class="danger-button" type="button">确认</button></div></div>
+  </section>
+
+  <section id="password-modal" class="action-modal" role="dialog" aria-modal="true" aria-labelledby="password-modal-title" hidden>
+    <div class="action-modal-backdrop" data-close-password></div>
+    <form id="password-change-form" class="action-modal-card">
+      <p class="eyebrow">ACCOUNT SECURITY</p><h2 id="password-modal-title">修改管理密码</h2>
+      <p id="password-modal-detail" class="muted">新密码保存后，其他浏览器中的旧登录会话会立即失效。</p>
+      <label>当前密码<input id="current-password" type="password" maxlength="128" autocomplete="current-password" required></label>
+      <label>新密码<input id="new-password" type="password" minlength="8" maxlength="128" autocomplete="new-password" required></label>
+      <label>确认新密码<input id="confirm-new-password" type="password" minlength="8" maxlength="128" autocomplete="new-password" required></label>
+      <p id="password-change-error" class="form-error" role="alert"></p>
+      <div class="modal-actions"><button id="password-change-close" class="secondary" type="button" data-close-password>取消</button><button id="password-change-submit" class="primary" type="submit">保存新密码</button></div>
+    </form>
+  </section>
+
+  <section id="storage-modal" class="action-modal" role="dialog" aria-modal="true" aria-labelledby="storage-modal-title" hidden>
+    <div class="action-modal-backdrop" data-close-storage></div>
+    <form id="storage-init-form" class="action-modal-card">
+      <p class="eyebrow">DESTRUCTIVE OPERATION</p><h2 id="storage-modal-title">初始化存储设备</h2>
+      <p id="storage-modal-detail" class="muted"></p>
+      <label class="inline-check"><input id="storage-music-enabled" type="checkbox"><span>创建 MUSIC 音乐分区（FAT32）</span></label>
+      <div id="storage-partition-options" hidden>
+        <label>TeslaCam 录像分区比例
+          <input id="storage-teslacam-percent" type="range" min="10" max="95" step="5" value="80">
+        </label>
+        <p id="storage-partition-preview" class="muted"></p>
+      </div>
+      <label>输入设备序列号确认<input id="storage-confirm-serial" autocomplete="off" required></label>
+      <label class="inline-check"><input id="storage-confirm-otg-disconnected" type="checkbox" required><span>我确认已经物理拔掉连接车机或电脑的 OTG 线</span></label>
+      <label class="inline-check"><input id="storage-confirm-erase" type="checkbox" required><span>我确认目标设备中的全部数据可以被擦除</span></label>
+      <div class="modal-actions"><button class="secondary" type="button" data-close-storage>取消</button><button id="storage-init-submit" class="danger-button" type="submit">擦除并初始化</button></div>
+    </form>
+  </section>
+
+  <section id="onboarding-modal" class="action-modal onboarding-modal" role="dialog" aria-modal="true" aria-labelledby="onboarding-title" hidden>
+    <div class="action-modal-backdrop"></div>
+    <div class="action-modal-card onboarding-card">
+      <div class="onboarding-heading"><div><p class="eyebrow">NEW STORAGE</p><h2 id="onboarding-title">发现新的外接存储设备</h2></div><span>存储初始化引导</span></div>
+      <p class="onboarding-intro">这块设备尚未完成 TeslaBox 初始化。初始化后才能作为 TeslaCam 数据盘使用。</p>
+      <ol class="onboarding-steps">
+        <li class="onboarding-step onboarding-step-primary"><i>1</i><div><strong id="onboarding-storage-name">初始化外接存储</strong><p id="onboarding-storage-detail">正在检查存储设备…</p></div><span id="onboarding-storage-status" class="badge">检查中</span></li>
+      </ol>
+      <p class="onboarding-note">初始化会擦除所选整块数据盘，进入下一步后仍需核对序列号并再次确认，不会在此窗口直接执行。</p>
+      <div class="modal-actions onboarding-actions"><button id="onboarding-skip" class="ghost" type="button">暂不处理</button><button id="onboarding-primary" class="primary" type="button">前往初始化</button></div>
+    </div>
+  </section>
+
+  <section id="page-guide" class="page-guide" role="dialog" aria-modal="true" aria-labelledby="page-guide-title" hidden>
+    <div class="page-guide-backdrop"></div>
+    <article id="page-guide-card" class="page-guide-card">
+      <p class="eyebrow">PAGE GUIDE</p>
+      <h2 id="page-guide-title">认识 TeslaBox</h2>
+      <p id="page-guide-detail"></p>
+      <div class="page-guide-footer"><span id="page-guide-progress">1 / 4</span><div><button id="page-guide-skip" class="ghost" type="button">跳过</button><button id="page-guide-previous" class="ghost" type="button">上一步</button><button id="page-guide-next" class="primary" type="button">下一步</button></div></div>
+    </article>
+  </section>
+
+  <section id="player-modal" class="player-modal" role="dialog" aria-modal="true" aria-labelledby="player-title" hidden>
+    <div class="player-backdrop" data-close-player></div>
+    <div class="player-panel">
+      <div class="player-head">
+        <div><p class="eyebrow">PLAYBACK</p><h2 id="player-title">录像播放</h2><p id="player-meta" class="muted"></p></div>
+        <div class="player-head-actions">
+          <label class="quality-control">画质
+            <select id="player-quality" aria-label="播放画质">
+              <option value="auto">自动（当前：高清）</option>
+              <option value="smooth">流畅（480p · 20 FPS）</option>
+              <option value="standard">标清（720p · 24 FPS）</option>
+              <option value="high">高清（720p · 30 FPS）</option>
+              <option value="original">原画</option>
+            </select>
+          </label>
+          <button class="icon-button" type="button" data-close-player aria-label="关闭播放器">×</button>
+        </div>
+      </div>
+      <div class="playback-diagnostics" aria-live="polite"><span id="playback-path">链路：检测中</span><span id="playback-throughput">媒体吞吐：等待数据</span><span id="playback-buffer">缓冲：0.0 秒</span><span id="playback-stalls">卡顿：0 次</span></div>
+      <div id="session-player-view" class="session-player-view">
+        <!-- 内嵌图标的许可证声明随程序提供于 /third-party-notices.txt。 -->
+        <div id="playback-telemetry" class="playback-telemetry" data-state="loading" aria-live="polite" hidden>
+          <div class="telemetry-main-row">
+            <div class="telemetry-time"><small>录像时间</small><strong id="playback-timestamp">—</strong></div>
+            <div class="telemetry-dashboard" aria-label="Tesla 车辆状态">
+              <div id="playback-gear-cell" class="telemetry-gear" data-gear=""><strong id="playback-gear">—</strong><small>档位</small></div>
+              <div class="telemetry-item telemetry-steering" title="方向盘转向角度">
+                <svg id="playback-steering-wheel" class="telemetry-steering-icon" viewBox="48 54 234 234" aria-hidden="true"><path fill="currentColor" d="M 156.97,64.06 c 4.36,-0.1 8.71,-0.1 13.07,-0.01 c 41,2.81 76.17,27.14 92.38,65 c 16.75,35.11 9.07,82.41 -16.56,111.2 c -0.46,0.24 -0.89,0.52 -1.31,0.83 c -3.45,3.54 -6.91,7.09 -10.36,10.64 c -11.35,12.13 -38.92,23.84 -55.7,25.33 c -83.84,11.73 -148.77,-70.3 -114.29,-148.48 c 16.09,-37.9 52.03,-61.72 92.77,-64.51 Z M 83.29,144.93 c 0.24,15.31 23.12,4.45 31.35,3.45 c 40.04,-9.3 71.63,-7.67 111.04,3.33 c 8.62,2.65 19.99,1.39 15.84,-10.73 c -18.62,-48.95 -78.18,-64.96 -122.49,-40.37 c -15.69,8.52 -31.33,27.04 -35.74,44.32 Z M 97.17,225.02 c -0.03,0.51 0.21,0.79 0.7,0.83 c 4.94,8.95 41.15,36.11 44.89,15.71 c -0.54,-25.74 -15.11,-49.77 -42.24,-53.31 c -11.89,-1.24 -21.13,4.54 -15.76,17.42 c 3.08,6.41 7.46,14.25 12.41,19.35 Z M 195.89,204.04 c -0.48,0.11 -0.73,0.42 -0.74,0.92 c -6.99,8.54 -19.99,34.81 -9.23,43.52 c 7.7,4.9 26.67,-8.76 32.88,-13.68 c 1.52,0.02 2.72,-0.61 3.6,-1.89 c 1.34,-1.92 5.8,-4.57 5.4,-7.11 c 6.55,-7.67 24.48,-33.17 5.94,-37.2 c -12.1,-2.56 -30.97,5.32 -37.85,15.44 Z"></path></svg>
+                <small>方向盘 <strong id="playback-steering">—</strong></small>
+              </div>
+              <div id="playback-left-blinker" class="telemetry-blinker" data-active="false" title="左转向灯"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.7 10.4 11 6.5c.7-.7 1.9-.2 1.9.8v2h4.6c1 0 1.8.8 1.8 1.8v1.8c0 1-.8 1.8-1.8 1.8h-4.6v2c0 1-1.2 1.5-1.9.8l-4.3-3.9a2.2 2.2 0 0 1 0-3.2Z"></path></svg></div>
+              <div class="telemetry-speed">
+                <span class="telemetry-speed-reading"><strong id="playback-speed">—</strong><small>km/h</small></span>
+                <span id="playback-autopilot" class="telemetry-assistance" data-mode="off" title="辅助驾驶状态"><strong id="playback-autopilot-label">手动</strong></span>
+              </div>
+              <div id="playback-right-blinker" class="telemetry-blinker" data-active="false" title="右转向灯"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m17.3 10.4-4.3-3.9c-.7-.7-1.9-.2-1.9.8v2H6.5c-1 0-1.8.8-1.8 1.8v1.8c0 1 .8 1.8 1.8 1.8h4.6v2c0 1 1.2 1.5 1.9.8l4.3-3.9a2.2 2.2 0 0 0 0-3.2Z"></path></svg></div>
+              <div id="playback-brake" class="telemetry-item telemetry-brake" data-active="false" title="刹车松开">
+                <svg class="telemetry-brake-icon" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="17"></circle><path d="M24.2 5.5c-.5 5.3-1.8 9.6-4.4 12.8"></path><path d="M11.4 18.3h17.2c1.5 0 2.5 1.3 2.2 2.8l-1.5 8.2c-.2 1.3-1.3 2.2-2.6 2.2H13.3c-1.3 0-2.4-.9-2.6-2.2l-1.5-8.2c-.3-1.5.7-2.8 2.2-2.8Z"></path><path d="M14 22v6m3-6v6m3-6v6m3-6v6m3-6v6"></path></svg>
+                <small>刹车</small>
+              </div>
+              <div class="telemetry-item telemetry-accelerator" data-active="false" title="电门踩下深度">
+                <span class="telemetry-accelerator-gauge" aria-hidden="true">
+                  <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="17"></circle><path d="M20 5.5v5"></path><rect x="13.5" y="10.5" width="13" height="22" rx="4"></rect><rect x="16" y="14" width="8" height="15" rx="2"></rect><path d="M18 16v11m2-11v11m2-11v11"></path></svg>
+                  <span class="telemetry-accelerator-level"><svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="17"></circle><path d="M20 5.5v5"></path><rect x="13.5" y="10.5" width="13" height="22" rx="4"></rect><rect x="16" y="14" width="8" height="15" rx="2"></rect><path d="M18 16v11m2-11v11m2-11v11"></path></svg></span>
+                </span>
+                <small>电门 <strong id="playback-accelerator">—</strong><i>%</i></small>
+              </div>
+            </div>
+            <span id="playback-sei" class="telemetry-message">正在读取 Tesla SEI 信息…</span>
+          </div>
+        </div>
+        <div class="main-video-frame"><div id="composite-grid" class="composite-grid" hidden></div><video id="session-video" playsinline preload="metadata" hidden></video><span id="active-camera-label" class="active-camera-label" hidden>前视</span><div id="player-loading" class="player-loading" role="status" aria-live="polite" aria-atomic="true" hidden><i class="loading-spinner large" aria-hidden="true"></i><span id="player-loading-message">正在加载视频…</span></div><p id="player-message" class="player-message" hidden></p></div>
+        <div id="camera-switcher" class="camera-switcher" aria-label="摄像头视角"></div>
+        <div class="unified-controls">
+          <button id="play-toggle" class="primary play-toggle" type="button" aria-label="播放" data-state="paused">
+            <svg class="play-icon play-icon-play" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 5.7a1 1 0 0 1 1.52-.85l10 6.3a1 1 0 0 1 0 1.7l-10 6.3A1 1 0 0 1 8 18.3z"></path></svg>
+            <svg class="play-icon play-icon-pause" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="6.5" y="5" width="4" height="14" rx="1"></rect><rect x="13.5" y="5" width="4" height="14" rx="1"></rect></svg>
+          </button>
+          <span id="current-time">00:00</span>
+          <div class="timeline-control"><input id="session-timeline" type="range" min="0" max="60" step="0.1" value="0" aria-label="录像时间轴"><div id="segment-markers" class="segment-markers" aria-hidden="true"></div><div id="event-marker-layer" class="event-marker-layer"></div></div>
+          <span id="total-time">00:00</span>
+          <button id="fullscreen-button" class="secondary compact" type="button">全屏</button>
+        </div>
+        <div class="player-actions"><span id="segment-status" class="muted">等待播放</span><div class="player-export-actions"><a id="download-link" class="secondary" href="#" download>下载当前分钟</a><button id="export-open" class="primary" type="button">自定义导出</button></div></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="export-modal" class="action-modal" role="dialog" aria-modal="true" aria-labelledby="export-title" hidden>
+    <div class="action-modal-backdrop" data-close-export></div>
+    <form id="export-form" class="action-modal-card export-modal-card">
+      <p class="eyebrow">EXPORT RECORDING</p><h2 id="export-title">导出录像</h2>
+      <div class="export-mode-tabs" role="tablist" aria-label="导出方式">
+        <button id="export-mode-clip" class="active" type="button" role="tab" aria-selected="true">剪辑视频</button>
+        <button id="export-mode-source" type="button" role="tab" aria-selected="false">多路原画</button>
+      </div>
+      <div id="export-clip-options">
+        <p class="muted">分别调节开始和结束位置，按累计播放时长选择范围，可跨多个录像片段。</p>
+        <section class="export-range-editor" aria-labelledby="export-range-title">
+          <div class="export-range-heading"><strong id="export-range-title">导出时间范围</strong><span id="export-range-duration">—</span></div>
+          <div id="export-range-track" class="export-range-track">
+            <div id="export-range-markers" class="export-range-markers" aria-hidden="true"></div>
+          </div>
+          <div class="form-grid export-range-grid">
+            <label>开始位置 · 时:分:秒<input id="export-start-time" type="text" placeholder="00:00:00.0" required><input id="export-range-start" type="range" min="0" step="0.1" aria-label="导出开始位置"><span class="export-edge-buttons"><button type="button" data-export-adjust="start:-1">开始 −</button><button type="button" data-export-adjust="start:1">开始 +</button></span></label>
+            <label>结束位置 · 时:分:秒<input id="export-end-time" type="text" placeholder="00:00:00.0" required><input id="export-range-end" type="range" min="0" step="0.1" aria-label="导出结束位置"><span class="export-edge-buttons"><button type="button" data-export-adjust="end:-1">结束 −</button><button type="button" data-export-adjust="end:1">结束 +</button></span></label>
+          </div>
+          <div class="export-step-label"><span>微调步长 · 秒</span><input id="export-adjust-step" type="hidden" value="1"><div class="export-step-options" role="group" aria-label="导出范围调节步长"><button type="button" data-export-step="1" aria-pressed="true">1</button><button type="button" data-export-step="3" aria-pressed="false">3</button><button type="button" data-export-step="5" aria-pressed="false">5</button><button type="button" data-export-step="10" aria-pressed="false">10</button><button type="button" data-export-step="15" aria-pressed="false">15</button><button type="button" data-export-step="30" aria-pressed="false">30</button><button type="button" data-export-step="60" aria-pressed="false">60</button></div></div>
+          <p class="muted">位置按视频累计播放时长计算，不是拍摄日期；录像之间的时间空档不计入。</p>
+        </section>
+        <div class="form-grid export-view-grid">
+          <label>导出视角<select id="export-layout"><option value="composite6">六路合成</option><option value="composite4a">四路合成 A</option><option value="composite4b">四路合成 B</option><option value="composite3">三路合成</option><option value="single">单路视角</option></select></label>
+          <label id="export-camera-field">单路摄像头<select id="export-camera"></select></label>
+        </div>
+        <label>导出画质<select id="export-quality"><option value="high" selected>高保真合成（多路 H.265 · 1080 高度 · 30 FPS）</option><option value="original">单路原画（源分辨率 · 36 FPS）</option></select></label>
+        <p id="export-quality-help" class="muted"></p>
+        <fieldset class="export-overlay-options"><legend>画面信息叠加</legend><div class="export-overlay-choice-list"><label class="toggle-choice"><input id="export-burn-timestamp" type="checkbox" checked><span class="toggle-choice-control" aria-hidden="true"></span><span class="toggle-choice-copy"><strong>录像时间</strong><small>显示与录像画面严格同步的实际时间。</small></span></label><label class="toggle-choice"><input id="export-burn-sei" type="checkbox"><span class="toggle-choice-control" aria-hidden="true"></span><span class="toggle-choice-copy"><strong>Tesla 仪表信息</strong><small>显示档位、时速、转向、刹车、电门和辅助驾驶状态。</small></span></label></div><div id="export-overlay-mode-field" class="export-overlay-mode-field"><strong>信息显示位置</strong><div class="export-overlay-mode-list" role="radiogroup" aria-label="画面信息显示位置"><label data-export-overlay-mode="dashcam"><input type="radio" name="export-overlay-mode" value="dashcam" checked><span><strong>行车记录仪模式</strong><small>只在画面左上角显示大号时间，不增加黑边。</small></span></label><label data-export-overlay-mode="top_bar"><input type="radio" name="export-overlay-mode" value="top_bar"><span><strong>画面上方信息栏</strong><small>扩展独立黑色区域，完整保留原始画面。</small></span></label><label data-export-overlay-mode="floating"><input type="radio" name="export-overlay-mode" value="floating"><span><strong>悬浮信息栏</strong><small>在画面顶部紧凑显示，不改变视频尺寸。</small></span></label></div><p id="export-overlay-mode-help" class="muted"></p></div></fieldset>
+      </div>
+      <div id="export-source-options" hidden>
+        <p class="muted">按完整分钟直接打包源 MP4，不裁剪、不转码。解压压缩包后打开 <code>player.html</code>，即可在电脑上同步查看所选多路原画；多个文件建议下载压缩包，速度更稳定。</p>
+        <div class="export-source-toolbar"><button id="export-source-current" class="secondary" type="button">当前分钟</button><button id="export-source-all" class="secondary" type="button">全选本段</button><button id="export-source-clear" class="secondary" type="button">清除</button><button id="export-source-cameras-all" class="secondary" type="button">全选六路</button><button id="export-source-cameras-layout" class="secondary" type="button">当前布局</button></div>
+        <div id="export-source-moments" class="export-source-moments" aria-label="选择原始录像分钟"></div>
+        <fieldset class="export-camera-fieldset"><legend>导出视角</legend><div id="export-source-cameras" class="export-source-cameras" aria-label="选择原始录像视角"></div></fieldset>
+        <p id="export-source-summary" class="muted export-source-summary"></p>
+      </div>
+      <div id="export-task-status" class="export-task-status" hidden><strong id="export-state">正在排队</strong><progress id="export-progress" max="100" value="0"></progress><span id="export-detail" class="muted"></span></div>
+      <p id="export-error" class="form-error" role="alert"></p>
+      <div class="modal-actions"><button class="secondary" type="button" data-close-export>关闭</button><button id="export-cancel" class="secondary" type="button" hidden>取消任务</button><button id="export-source-direct" class="secondary" type="button" hidden>分别下载原文件</button><a id="export-download" class="primary" href="#" download hidden>下载视频</a><button id="export-submit" class="primary" type="submit">开始导出</button></div>
+    </form>
+  </section>
+</body>
+</html>

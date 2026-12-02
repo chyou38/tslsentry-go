@@ -1,0 +1,8 @@
+/bin/
+*.img
+*.mp4
+*.log
+tslsentryd-storage-init
+tslsentryd
+*.bak
+.sessions/
