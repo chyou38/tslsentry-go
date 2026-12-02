@@ -43,6 +43,8 @@ func (s *Server) diskStats() map[string]any {
 	return map[string]any{
 		"img_used": imgUsed, "img_nominal": imgNominal, "img_real": imgUsed,
 		"disk_used": dataUsed, "disk_total": dataTotal,
+		// 数据盘实际占用（扣掉虚拟U盘镜像），前端「容量 / 实际占用」用这个
+		"disk_file_used": max64(0, dataUsed-imgUsed), "disk_img_used": imgUsed,
 	}
 }
 

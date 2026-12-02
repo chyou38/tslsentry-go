@@ -192,6 +192,13 @@ func (s *Server) usbUpload(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true, "msg": "已写入车机U盘", "file": filepath.Base(name)})
 }
 
+func max64(a, b int64) int64 {
+	if a > b {
+		return a
+	}
+	return b
+}
+
 // usbBrowse 列出镜像目录；未处于管理模式时提示先连接。
 func (s *Server) usbBrowse(w http.ResponseWriter, r *http.Request) {
 	g := gadget.ReadStatus("")

@@ -46,7 +46,7 @@ import (
 var assets embed.FS
 
 // Version 由 -ldflags 注入；开发构建显示 dev。
-var Version = "3.2.270"
+var Version = "3.2.271"
 
 // Server 持有配置、扫描器与合成器。
 type Server struct {
@@ -1141,6 +1141,9 @@ func (s *Server) storageStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{
 		"ok": true, "storage_ready": true, "storage_mount": s.Cfg.StorageMnt,
 		"data_root": s.Cfg.DataDir, "data_used": dataUsed, "data_total": dataTotal,
+		// 数据盘「实际占用」：扣掉虚拟U盘镜像本身，只算作品/快照/索引等真实数据。
+		// 分区容量仍是 statfs 得到的 XFS 总量，镜像再大也不该把数据盘显示成 92%。
+		"data_file_used": max64(0, dataUsed-imgUsed), "data_img_used": imgUsed,
 		"derived_used": derivedUsed, "thumb_used": thumbUsed,
 		"udc": g.UDC, "state": g.State, "speed": g.Speed, "speed_text": g.SpeedText,
 		"max_text": g.MaxText, "otg_kind": "configfs", "lun_backed": g.LUNBacked,

@@ -458,13 +458,13 @@
     </div>
     <div id="arch-hint" class="hint" style="display:none">数据盘：作品、快照与派生文件，均在 XFS 数据盘上；无独立缓存区。</div>
     <div class="pwwrap" id="pwwrap" style="display:none">
-      <div class="storrow"><span class="storlab">数据盘（XFS）占用</span><span class="storval" id="pwarc">读取中…</span></div>
+      <div class="storrow"><span class="storlab">数据盘（XFS）容量 / 实际占用</span><span class="storval" id="pwarc">读取中…</span></div>
       <div class="storbar"><i id="pwarcbar"></i></div>
       <div class="storrow"><span class="storlab">其中·派生/合成缓存</span><span class="storval" id="pwfm4">读取中…</span></div>
       <div class="storbar"><i id="pwfm4bar"></i></div>
       <div class="storrow"><span class="storlab">其中·缩略图</span><span class="storval" id="pwthumb">读取中…</span></div>
       <div class="storbar"><i id="pwthumbbar"></i></div>
-      <div class="hint">数据盘为唯一存储：虚拟U盘镜像、作品、快照与派生缓存都在其上；不做预缓冲与缓存自动清理。</div>
+      <div class="hint">实际占用不含虚拟U盘镜像（镜像单独计入虚拟盘容量）；作品、快照与派生缓存都在 XFS 上。</div>
     </div>
   </div>
   <div id="tab-notify" style="display:none">
