@@ -82,6 +82,12 @@ func NewComposite(cellWidth int, ffmpeg, ffprobe, vpu string, cacheDir, evDir, p
 	return c
 }
 
+// HW 对外暴露硬解/硬编是否可用，导出等其它路径复用同一套探测。
+func (c *Composite) HW() bool { return c.hwAvailable() }
+
+// HWBin 返回带 rkmpp 的 ffmpeg 绝对路径。
+func (c *Composite) HWBin() string { return c.VPUFFmpeg }
+
 func (c *Composite) hwAvailable() bool {
 	c.hwOnce.Do(func() {
 		st, err := os.Stat(c.VPUFFmpeg)
