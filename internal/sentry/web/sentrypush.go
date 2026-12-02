@@ -10,6 +10,7 @@ package web
 
 import (
 	"encoding/json"
+	"net/http"
 
 	"github.com/chyou38/tslsentry-go/internal/sentry/clips"
 	"fmt"
@@ -133,6 +134,10 @@ func (s *Server) sentryPushOnce(seen *map[string]bool, first *bool, statePath st
 		}
 		pushed++
 		s.notifySaveLast(true, "事件卡片已推送飞书 "+key)
+		// 推送内容=视频 时: 哨兵告警额外推触发镜头的单路视频 (带遥测 HUD), 开关在推送设置
+		if e.cat == "SentryClips" && strVal(c["media"]) == "video" {
+			go s.pushAlertVideo(e.cat, ev, "")
+		}
 	}
 	if pushed > 0 {
 		s.savePushState(statePath, *seen)
@@ -203,4 +208,106 @@ func (s *Server) sentryThumb(name string) (string, error) {
 		return "", err
 	}
 	return tf.Name(), nil
+}
+
+// pushAlertVideo: 告警触发镜头单路视频 → 合成(带遥测HUD) → 飞书视频消息(带封面)。
+// camOverride 仅供模拟告警接口指定镜头; 正常告警取事件 meta.camera, 缺失退化为前视。
+func (s *Server) pushAlertVideo(cat string, ev clips.Event, camOverride string) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("告警单镜头推送异常: %v", r)
+		}
+	}()
+	c := s.notifyLoad()
+	cam := camOverride
+	if cam == "" {
+		cam = strVal(ev.Meta["camera"])
+	}
+	switch cam {
+	case "front", "left_pillar", "right_pillar", "left_repeater", "right_repeater", "back":
+	default:
+		cam = "front"
+	}
+	q := strVal(c["quality"])
+	if q == "" {
+		q = "480p"
+	}
+	job := s.startExport(cat, ev.Name, []string{cam}, nil, true, q, false, "告警单镜头 · "+ev.Name)
+	path := ""
+	for i := 0; i < 300; i++ {
+		time.Sleep(time.Second)
+		job.mu.Lock()
+		st, f, er := job.State, job.File, job.Err
+		job.mu.Unlock()
+		if st == "done" {
+			path = filepath.Join(s.Cfg.LibDir, f)
+			break
+		}
+		if st == "error" {
+			log.Printf("告警单镜头合成失败 %s: %s", ev.Name, er)
+			s.notifySaveLast(false, "告警单镜头合成失败 "+ev.Name+": "+er)
+			return
+		}
+	}
+	if path == "" {
+		s.notifySaveLast(false, "告警单镜头合成超时 "+ev.Name)
+		return
+	}
+	dur := probeDuration(s.Cfg.FFprobe, path)
+	jpg := path + ".cover.jpg"
+	_ = s.runFFmpeg([]string{"-hide_banner", "-loglevel", "error", "-y", "-ss", "2", "-i", path, "-frames:v", "1", jpg}, nil, 0)
+	imgKey := ""
+	if k, err := s.feishuUpload(jpg, "image", 0); err == nil {
+		imgKey = k
+	}
+	_ = os.Remove(jpg)
+	if err := s.feishuSendVideo(path, dur, imgKey); err != nil {
+		log.Printf("告警单镜头视频推送失败 %s: %v", ev.Name, err)
+		s.notifySaveLast(false, "告警单镜头视频推送失败 "+ev.Name+": "+err.Error())
+		return
+	}
+	s.notifySaveLast(true, "告警单镜头视频已推送飞书 "+camNameCN(cam)+" "+ev.Name)
+}
+
+// notifySimAlert: 模拟一次哨兵告警 (指定镜头), 走与真实告警完全相同的卡片+单路视频推送链路。
+func (s *Server) notifySimAlert(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Cam string `json:"cam"`
+	}
+	_ = readJSONBody(r, &body, 1<<10)
+	evs := s.Scanner.Events(false)
+	cat, name := "", ""
+	for _, c := range []string{"SentryClips", "SavedClips"} {
+		list := evs[c]
+		if len(list) == 0 {
+			continue
+		}
+		sort.Slice(list, func(i, j int) bool { return list[i].Name > list[j].Name })
+		cat, name = c, list[0].Name
+		break
+	}
+	if cat == "" {
+		writeJSON(w, 200, map[string]any{"ok": false, "msg": "没有可模拟的事件"})
+		return
+	}
+	var ev clips.Event
+	for _, x := range evs[cat] {
+		if x.Name == name {
+			ev = x
+			break
+		}
+	}
+	if err := s.feishuSendCard(s.eventCard(cat, ev, false)); err != nil {
+		writeJSON(w, 200, map[string]any{"ok": false, "msg": "卡片发送失败: " + err.Error()})
+		return
+	}
+	go s.pushAlertVideo(cat, ev, body.Cam)
+	writeJSON(w, 200, map[string]any{"ok": true, "msg": "模拟告警已发卡片, " + camNameCN(body.Cam) + " 单路视频合成推送中"})
+}
+
+func camNameCN(cam string) string {
+	if n := camCN[cam]; n != "" {
+		return n
+	}
+	return cam
 }
