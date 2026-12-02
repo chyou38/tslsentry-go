@@ -3078,6 +3078,7 @@ async function pollDataDisk() {
     if (!r.ok) return;
     const d = await r.json();
     const fsz = n => n >= 1073741824 ? (n / 1073741824).toFixed(1) + 'GB' : Math.round(n / 1048576) + 'MB';
+    const pctOf = (a, b) => (b > 0 ? Math.round(a * 100 / b) + '%' : '-');
     /* 数据盘按「分区容量 / 实际占用」显示：实际占用扣掉虚拟U盘镜像, 不被镜像撑成 90%+ */
     const fileUsed = (d.data_file_used !== undefined) ? d.data_file_used : (d.data_used || 0);
     const areaTotal = (d.data_area_total !== undefined) ? d.data_area_total : (d.data_total || 0);
@@ -3089,9 +3090,9 @@ async function pollDataDisk() {
     if (note) {
       const left = Math.max(0, areaTotal - fileUsed);
       const imgSize = d.img_size || 0, imgUsed = d.img_used || 0;
-      note.textContent = '分区 ' + fsz(d.data_total || 0) + ' · 镜像预留 ' + fsz(imgSize) +
-        (imgUsed ? '（已落盘 ' + fsz(imgUsed) + '，待占 ' + fsz(Math.max(0, imgSize - imgUsed)) + '）' : '') +
-        ' · 数据区 ' + fsz(areaTotal) + '，已用 ' + fsz(fileUsed) + '，实际可再用 ' + fsz(left);
+      note.textContent = '分区 ' + fsz(d.data_total || 0) + ' · 镜像 ' + fsz(imgSize) +
+        (imgUsed ? '（车机可用 ' + fsz(imgUsed) + '，' + pctOf(Math.max(0, imgSize - imgUsed), imgSize) + ' 安全保留不外占）' : '') +
+        ' · 数据区 ' + fsz(areaTotal) + '，已用 ' + fsz(fileUsed) + '，可再用 ' + fsz(left);
     }
     const fv = document.getElementById('pwfm4'), fb2 = document.getElementById('pwfm4bar');
     if (fv) fv.textContent = fsz(d.derived_used || 0);
