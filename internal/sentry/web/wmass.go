@@ -195,26 +195,65 @@ func rotPt(px, py, cx, cy, ang float64) [2]float64 {
 	return [2]float64{cx + dx*math.Cos(a) - dy*math.Sin(a), cy + dx*math.Sin(a) + dy*math.Cos(a)}
 }
 
-// 方向盘: 圆环 + 横辐 + 竖辐 + 中心毂, 按方向盘角度旋转
-func assWheel(cx, cy, r, ang float64) string {
+// 线段矢量 (带宽度的四边形), 用于 SVG stroke 路径
+func assSeg(x1, y1, x2, y2, lw float64) string {
+	dx, dy := x2-x1, y2-y1
+	l := math.Hypot(dx, dy)
+	if l < 0.01 {
+		l = 0.01
+	}
+	nx, ny := -dy/l*lw/2, dx/l*lw/2
+	return assPts([][2]float64{{x1 + nx, y1 + ny}, {x2 + nx, y2 + ny}, {x2 - nx, y2 - ny}, {x1 - nx, y1 - ny}})
+}
+
+// 24 viewBox 坐标 → 画面坐标
+func svgPt(cx, cy, u, px, py float64) (float64, float64) {
+	return cx + (px-12)*u, cy + (py-12)*u
+}
+
+// 方向盘: 与播放器 SVG 同几何 (外圈 r9 + 毂圈 r2.6 + 左右横辐 y10.5 + 竖辐 14.6→21), 按角度旋转
+func assWheel(cx, cy, box, ang float64) string {
+	u := box / 24
+	lw := 1.8 * u
 	var b strings.Builder
-	b.WriteString(assRing(cx, cy, r, math.Max(1.5, r*0.17), 16))
-	lw := math.Max(1.5, r*0.17)
-	ir := r - lw
-	h := lw / 2
-	spokes := [][2]float64{{cx - ir, cy - h}, {cx + ir, cy - h}, {cx + ir, cy + h}, {cx - ir, cy + h}}
-	vert := [][2]float64{{cx - h, cy}, {cx - h, cy + ir}, {cx + h, cy + ir}, {cx + h, cy}}
-	rs := make([][2]float64, 0, 4)
-	for _, p := range spokes {
-		rs = append(rs, rotPt(p[0], p[1], cx, cy, ang))
+	b.WriteString(assRing(cx, cy, 9*u, lw, 20))
+	b.WriteString(assRing(cx, cy, 2.6*u, lw, 12))
+	segs := [][4]float64{{3.2, 10.5, 9.2, 10.5}, {14.8, 10.5, 20.8, 10.5}, {12, 14.6, 12, 21}}
+	for _, s := range segs {
+		x1, y1 := svgPt(cx, cy, u, s[0], s[1])
+		x2, y2 := svgPt(cx, cy, u, s[2], s[3])
+		p1 := rotPt(x1, y1, cx, cy, ang)
+		p2 := rotPt(x2, y2, cx, cy, ang)
+		b.WriteString(assSeg(p1[0], p1[1], p2[0], p2[1], lw))
 	}
-	b.WriteString(assPts(rs))
-	rs = rs[:0]
-	for _, p := range vert {
-		rs = append(rs, rotPt(p[0], p[1], cx, cy, ang))
-	}
-	b.WriteString(assPts(rs))
-	b.WriteString(assCircle(cx, cy, math.Max(1.4, r*0.16), 10))
+	return b.String()
+}
+
+// 刹车: 外圈 r10.2 + 内圈 r3.4 + 右上斜 tick (19.2,4.8→21.4,2.6)
+func assBrake(cx, cy, box float64) string {
+	u := box / 24
+	lw := 1.7 * u
+	var b strings.Builder
+	b.WriteString(assRing(cx, cy, 10.2*u, lw, 20))
+	b.WriteString(assRing(cx, cy, 3.4*u, lw, 12))
+	x1, y1 := svgPt(cx, cy, u, 19.2, 4.8)
+	x2, y2 := svgPt(cx, cy, u, 21.4, 2.6)
+	b.WriteString(assSeg(x1, y1, x2, y2, lw))
+	return b.String()
+}
+
+// 电门: 外圈 r10.2 + 踏板胶囊环 + 踏板横线 y14.2
+func assThr(cx, cy, box float64) string {
+	u := box / 24
+	lw := 1.7 * u
+	var b strings.Builder
+	b.WriteString(assRing(cx, cy, 10.2*u, lw, 20))
+	px, py := svgPt(cx, cy, u, 9.1, 6.2)
+	b.WriteString(assRrect(px, py, 5.8*u, 10.8*u, 2.0*u, false) + " " +
+		assRrect(px+lw, py+lw, 5.8*u-2*lw, 10.8*u-2*lw, math.Max(0.5, 2.0*u-lw), true))
+	x1, y1 := svgPt(cx, cy, u, 9.6, 14.2)
+	x2, y2 := svgPt(cx, cy, u, 14.4, 14.2)
+	b.WriteString(assSeg(x1, y1, x2, y2, lw))
 	return b.String()
 }
 
@@ -229,24 +268,26 @@ func writeWMASS(path string, frames [][]any, t0 time.Time, loc string, dur float
 	if W < 320 || H < 240 || dur < 1 {
 		return fmt.Errorf("画面尺寸/时长不足")
 	}
-	sc := float64(H) / 720.0
-	if w := float64(W) / 900.0; w < sc {
-		sc = w
-	}
-	if W < 560 && sc < 0.72 {
+	// 播放器 CSS 像素是绝对值: 图标26/挡位23/车速25/标签11/列宽92 不随播放器宽度缩放,
+	// 烧录按画面宽度换算 (900px 宽播放器 ≈ 1:1), 保证手机全屏看与本地播放器观感一致
+	sc := float64(W) / 900.0
+	if sc < 0.72 {
 		sc = 0.72
 	}
 	ri := func(v float64) int { return int(v*sc + 0.5) }
-	pad, bh := ri(14), ri(78)
-	y1, y2, y3 := ri(26), ri(56), ri(70)
-	fBig, fMid, fLab := ri(26), ri(16), ri(12)
-	if fLab < 9 {
-		fLab = 9
+	pad, bh := ri(12), ri(70)
+	y1 := ri(23)          // 值区中心 (pad8 + 30/2)
+	labB := ri(64)        // 标签区底 (pad8 + 30 + 26)
+	y2 := labB - ri(7)    // 单行标签中心
+	y3 := labB - ri(20)   // 车速第一行 km/h
+	fBig, fMid, fLab := ri(23), ri(13), ri(11)
+	if fLab < 8 {
+		fLab = 8
 	}
-	if fBig < 14 {
-		fBig = 14
+	if fBig < 13 {
+		fBig = 13
 	}
-	const white, muted, blue, red, amber = "&H00FFFFFF&", "&H94887D&", "&HF67C2F&", "&H3A45FF&", "&H0B9EF5&"
+	const white, muted, blue, red, amber = "&H00FFFFFF&", "&HBFB2A8&", "&HF67C2F&", "&H3A45FF&", "&H0B9EF5&"
 	var b strings.Builder
 	shape := func(a, bb float64, color, path string) {
 		b.WriteString(fmt.Sprintf("Dialogue: 1,%s,%s,WmV,,0,0,0,,{\\an7\\pos(0,0)\\p1\\bord0\\shad0\\1c%s}%s{\\p0}\n", assTS(a), assTS(bb), color, path))
@@ -310,38 +351,32 @@ func writeWMASS(path string, frames [][]any, t0 time.Time, loc string, dur float
 		if apv != 0 {
 			wcol = blue
 		}
-		shape(a, bb, wcol, assWheel(wx, float64(y1), float64(ri(13)), numAt(f, 4)))
+		shape(a, bb, wcol, assWheel(wx, float64(y1), float64(ri(26)), numAt(f, 4)))
 		txt(a, bb, 5, int(wx), y2, fLab, muted, assEsc(fmt.Sprintf("方向盘 %.1f°", numAt(f, 4))))
 		sp := strconv.Itoa(int(math.Max(0, math.Round(numAt(f, 2)))))
-		txt(a, bb, 5, int(sx), y1, ri(30), white, "{\\b1}"+sp)
-		txt(a, bb, 5, int(sx), y2, fLab, muted, "km/h")
+		txt(a, bb, 5, int(sx), y1, ri(25), white, "{\\b1}"+sp)
+		txt(a, bb, 5, int(sx), y3, fLab, muted, "km/h")
 		al := "手动"
 		if n := apLab[apv]; n != "" {
 			al = n
 		}
-		txt(a, bb, 5, int(sx), y3, fLab, muted, assEsc(al))
+		txt(a, bb, 5, int(sx), y2, fLab, muted, assEsc(al))
 		brkOn := numAt(f, 5) != 0
 		bcol := white
 		if brkOn {
 			bcol = red
 		}
-		shape(a, bb, bcol, assRing(bx, float64(y1), float64(ri(12)), math.Max(1.5, float64(ri(2))), 16)+
-			assCircle(bx+float64(ri(9)), float64(y1-ri(9)), float64(ri(3)), 10))
+		shape(a, bb, bcol, assBrake(bx, float64(y1), float64(ri(26))))
 		blab := muted
 		if brkOn {
 			blab = red
 		}
 		txt(a, bb, 5, int(bx), y2, fLab, blab, "刹车")
-		// 电门: 圆角矩形环 + 内部踏板
-		ow, oh := float64(ri(16)), float64(ri(26))
-		ox, oy := tx-ow/2, float64(y1)-oh/2
-		lw := math.Max(1.5, float64(ri(2)))
-		shape(a, bb, white, assRrect(ox, oy, ow, oh, ow/2, false)+" "+assRrect(ox+lw, oy+lw, ow-2*lw, oh-2*lw, (ow-2*lw)/2, true)+
-			" "+assRrect(tx-float64(ri(4)), oy+float64(ri(4)), float64(ri(8)), float64(ri(10)), float64(ri(3)), false))
+		shape(a, bb, white, assThr(tx, float64(y1), float64(ri(26))))
 		txt(a, bb, 5, int(tx), y2, fLab, muted, assEsc(fmt.Sprintf("电门 %d%%", int(numAt(f, 3)+0.5))))
 	}
 	// 转向灯三角: 0.4s 节拍闪烁 (与播放器同相位)
-	ts := float64(ri(9))
+	ts := float64(ri(10))
 	for a := 0.0; a < dur; a += 0.4 {
 		bb := a + 0.4
 		if bb > dur {
@@ -357,8 +392,8 @@ func writeWMASS(path string, frames [][]any, t0 time.Time, loc string, dur float
 		if turn == 2 && on {
 			rc = amber
 		}
-		shape(a, bb, lc, assTri(sx-float64(ri(52)), float64(y1), ts, true))
-		shape(a, bb, rc, assTri(sx+float64(ri(52)), float64(y1), ts, false))
+		shape(a, bb, lc, assTri(sx-float64(ri(34)), float64(y1), ts, true))
+		shape(a, bb, rc, assTri(sx+float64(ri(34)), float64(y1), ts, false))
 	}
 	return os.WriteFile(path, []byte(b.String()), 0o644)
 }
