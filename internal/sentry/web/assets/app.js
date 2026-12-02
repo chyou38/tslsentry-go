@@ -3085,6 +3085,14 @@ async function pollDataDisk() {
     const av = document.getElementById('pwarc'), ab = document.getElementById('pwarcbar');
     if (av) av.textContent = fsz(areaTotal || 0) + ' / ' + fsz(fileUsed) + ' · ' + dp.toFixed(1) + '%';
     if (ab) { ab.style.width = dp + '%'; ab.style.background = storColor(dp); }
+    const note = document.getElementById('xfs-note');
+    if (note) {
+      const left = Math.max(0, areaTotal - fileUsed);
+      const imgSize = d.img_size || 0, imgUsed = d.img_used || 0;
+      note.textContent = '分区 ' + fsz(d.data_total || 0) + ' · 镜像预留 ' + fsz(imgSize) +
+        (imgUsed ? '（已落盘 ' + fsz(imgUsed) + '，待占 ' + fsz(Math.max(0, imgSize - imgUsed)) + '）' : '') +
+        ' · 数据区 ' + fsz(areaTotal) + '，已用 ' + fsz(fileUsed) + '，实际可再用 ' + fsz(left);
+    }
     const fv = document.getElementById('pwfm4'), fb2 = document.getElementById('pwfm4bar');
     if (fv) fv.textContent = fsz(d.derived_used || 0);
     if (fb2) fb2.style.width = (d.data_total ? Math.min(100, (d.derived_used || 0) * 100 / d.data_total) : 0) + '%';
