@@ -46,7 +46,7 @@ import (
 var assets embed.FS
 
 // Version 由 -ldflags 注入；开发构建显示 dev。
-var Version = "3.2.280"
+var Version = "3.2.283"
 
 // Server 持有配置、扫描器与合成器。
 type Server struct {
@@ -1186,16 +1186,28 @@ func (s *Server) usbAttach(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := gadget.EjectLUN(""); err != nil {
-		writeJSON(w, 500, map[string]any{"ok": false, "msg": err.Error()})
+		s.restoreCarExport()
+		writeJSON(w, 500, map[string]any{"ok": false, "msg": "弹出U盘失败，已恢复车机导出: " + err.Error()})
 		return
 	}
 	// 镜像挂载后把待写入的锁车音一并落盘（队列文件写进根目录）。
 	if err := s.usbMountManage(); err != nil {
-		writeJSON(w, 200, map[string]any{"ok": false, "attached": false, "manage": false, "msg": "已断开车机导出，但挂载镜像失败: " + err.Error()})
+		s.restoreCarExport()
+		writeJSON(w, 200, map[string]any{"ok": false, "attached": true, "manage": false, "msg": "挂载镜像失败，已自动恢复车机导出: " + err.Error()})
 		return
 	}
 	_, _ = s.usbFlushBoom()
 	writeJSON(w, 200, map[string]any{"ok": true, "attached": false, "manage": true, "msg": "已连接：车机导出已断开，现在可写入U盘"})
+}
+
+// restoreCarExport 管理动作失败时把 U 盘还给车机（最高优先级：车机写入不能悬空）。
+func (s *Server) restoreCarExport() {
+	_ = usbUnmountManage()
+	_ = gadget.Unbind("")
+	_ = gadget.SetLUNFile("", s.Cfg.ImgPath)
+	if err := gadget.Bind("", ""); err != nil {
+		log.Printf("恢复车机导出失败: %v", err)
+	}
 }
 
 func (s *Server) usbDetach(w http.ResponseWriter, r *http.Request) {
@@ -1293,7 +1305,7 @@ func netStatusBasic() map[string]any {
 	return map[string]any{"ok": true, "wired": wired, "wifi": wifi,
 		"ap": map[string]any{"mode": "0", "ssid": "", "psk": "", "band": "auto",
 			"ch_mode": "auto", "ch_manual": 0, "channel": 0, "up": false, "clients": 0, "hw_mode": ""},
-		"bt":  map[string]any{"powered": false, "discoverable": false, "name": "", "devices": []any{}, "pan": map[string]any{}},
+		"bt": map[string]any{"powered": false, "discoverable": false, "name": "", "devices": []any{}, "pan": map[string]any{}},
 	}
 }
 

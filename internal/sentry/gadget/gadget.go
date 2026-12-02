@@ -173,6 +173,10 @@ func Unbind(gadgetDir string) error {
 		}
 		gadgetDir = g
 	}
+	// 已解绑时直接返回成功：对空 UDC 再写会报 ENODEV，不能让它挡住后续流程。
+	if cur, err := os.ReadFile(filepath.Join(gadgetDir, "UDC")); err == nil && strings.TrimSpace(string(cur)) == "" {
+		return nil
+	}
 	// 解绑必须写换行：0 字节写不会产生 write 系统调用，内核收不到解绑指令。
 	return writeFile(filepath.Join(gadgetDir, "UDC"), "\n")
 }
@@ -222,6 +226,10 @@ func writeFile(path, value string) error {
 	defer f.Close()
 	if _, err := f.WriteString(value); err != nil {
 		return err
+	}
+	// configfs（/sys）不支持 fsync，会返回 EINVAL；写入本身已生效，不能把 Sync 失败当错误。
+	if strings.HasPrefix(path, "/sys/") {
+		return nil
 	}
 	return f.Sync()
 }

@@ -6605,7 +6605,7 @@ async function refreshCarUsb() {
   if (!box) return;
   try {
     const j = await (await fetch('/api/usb/guard', {cache:'no-store'})).json();
-    carUsbManage = !!(j.manage || (!j.attached && !j.lun_backed));
+    carUsbManage = !j.attached;
     box.innerHTML = carUsbHtml(carUsbManage);
   } catch (e) { /* 保持上一帧 */ }
 }
