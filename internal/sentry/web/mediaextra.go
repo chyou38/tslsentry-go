@@ -4,6 +4,11 @@ package web
 // 导出任务真实调用 ffmpeg，进度来自 ffmpeg -progress，成品写入 LibDir 并生成 .meta.json。
 
 import (
+	"image"
+	"image/color"
+	"image/draw"
+	"image/png"
+
 	"bufio"
 	"bytes"
 	"encoding/base64"
@@ -23,6 +28,9 @@ import (
 	"time"
 
 	sentryconfig "github.com/chyou38/tslsentry-go/internal/sentry/config"
+	"golang.org/x/image/font"
+	"golang.org/x/image/font/opentype"
+	"golang.org/x/image/math/fixed"
 )
 
 type exportJob struct {
@@ -408,7 +416,31 @@ func (s *Server) buildExport(inputs []string, out string, q string, wm bool, job
 	if len(inputs) == 0 {
 		return fmt.Errorf("没有可导出的片段")
 	}
-	// 水印走 CPU（drawtext 要 CPU 帧）；其余优先 VPU：硬解 + RGA 缩放 + 硬编，
+	// 水印: 设备上的 ffmpeg 都没有 drawtext(static 版没编 freetype),
+	// 改为 Go 把水印渲染成 PNG, 先硬编出无水印片再 overlay 叠图烧进去。
+	if wm {
+		png, err := s.watermarkPNG("TSL哨兵云 " + time.Now().Format("2006-01-02 15:04:05"))
+		if err != nil {
+			return err
+		}
+		defer os.Remove(png)
+		if bin, ok := s.exportHW(); ok {
+			tmp := out + ".nowm.mp4"
+			if err := s.buildExportHW(bin, inputs, tmp, q, job); err == nil {
+				err2 := s.burnWM(tmp, out, png, job)
+				_ = os.Remove(tmp)
+				if err2 == nil {
+					return nil
+				}
+				log.Printf("水印叠图失败, 回退 CPU: %v", err2)
+			} else {
+				log.Printf("硬编导出失败, 回退 CPU: %v", err)
+				_ = os.Remove(tmp)
+			}
+		}
+		return s.buildExportCPU(inputs, out, q, true, job)
+	}
+	// 无水印优先 VPU：硬解 + RGA 缩放 + 硬编，
 	// 实测十倍速于软解软编（10 秒内容 4 秒 vs 18 秒）。
 	if !wm {
 		if bin, ok := s.exportHW(); ok {
@@ -486,6 +518,69 @@ func (s *Server) buildExportHW(bin string, inputs []string, out string, q string
 	return s.runFFmpegBin(bin, args, job, 0)
 }
 
+// watermarkPNG 用设备上的中文字体把水印文字渲染成半透明黑底白字 PNG,
+// 交给 ffmpeg overlay 叠图; 不依赖 drawtext(设备两个 ffmpeg 都没编 freetype)。
+func (s *Server) watermarkPNG(txt string) (string, error) {
+	fp := s.findFont()
+	if fp == "" {
+		return "", fmt.Errorf("设备缺少中文字体, 水印烧不进去: 请先在设置里安装字体")
+	}
+	raw, err := os.ReadFile(fp)
+	if err != nil {
+		return "", err
+	}
+	var f *opentype.Font
+	if strings.HasSuffix(strings.ToLower(fp), ".ttc") {
+		cf, err2 := opentype.ParseCollection(raw)
+		if err2 != nil || cf.NumFonts() == 0 {
+			return "", fmt.Errorf("字体解析失败: %v", err2)
+		}
+		f, err2 = cf.Font(0)
+		if err2 != nil {
+			return "", fmt.Errorf("字体解析失败: %v", err2)
+		}
+	} else {
+		f, err = opentype.Parse(raw)
+		if err != nil {
+			return "", fmt.Errorf("字体解析失败: %v", err)
+		}
+	}
+	face, err := opentype.NewFace(f, &opentype.FaceOptions{Size: 28, DPI: 72, Hinting: font.HintingFull})
+	if err != nil {
+		return "", err
+	}
+	defer face.Close()
+	m := face.Metrics()
+	pad := 8
+	w := int((font.MeasureString(face, txt) + fixed.I(2*pad)) / 64)
+	h := int((m.Ascent+m.Descent)/64) + 2*pad
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	draw.Draw(img, img.Bounds(), &image.Uniform{color.RGBA{0, 0, 0, 0x88}}, image.Point{}, draw.Src)
+	d := &font.Drawer{Dst: img, Src: image.White, Face: face,
+		Dot: fixed.P(pad, pad+int(m.Ascent/64))}
+	d.DrawString(txt)
+	tf, err := os.CreateTemp("", "tslwm-*.png")
+	if err != nil {
+		return "", err
+	}
+	defer tf.Close()
+	if err := png.Encode(tf, img); err != nil {
+		os.Remove(tf.Name())
+		return "", err
+	}
+	return tf.Name(), nil
+}
+
+// burnWM 把水印 PNG 叠到已合成的片子上(单路 CPU 转码, 比多路软解快一个量级)。
+func (s *Server) burnWM(src, out, png string, job *exportJob) error {
+	args := []string{"-hide_banner", "-loglevel", "error", "-y", "-i", src, "-i", png,
+		"-filter_complex", "[0:v][1:v]overlay=20:main_h-overlay_h-20[v]",
+		"-map", "[v]", "-map", "0:a?",
+		"-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+		"-c:a", "aac", "-movflags", "+faststart", out}
+	return s.runFFmpeg(args, job, 0)
+}
+
 func (s *Server) probeWH(path string) (int, int) {
 	out, err := exec.Command(s.Cfg.FFprobe, "-v", "error", "-select_streams", "v:0",
 		"-show_entries", "stream=width,height", "-of", "csv=p=0", path).Output()
@@ -534,13 +629,13 @@ func (s *Server) buildExportCPU(inputs []string, out string, q string, wm bool, 
 		fc = append(fc, fmt.Sprintf("%sxstack=inputs=%d:layout=%s:fill=black[vout]", labels, len(inputs), layoutFor(len(inputs))))
 	}
 	if wm {
-		font := s.findFont()
-		if font == "" {
-			return fmt.Errorf("设备缺少中文字体, 水印烧不进去: 请先在设置里安装字体")
+		png, err := s.watermarkPNG("TSL哨兵云 " + time.Now().Format("2006-01-02 15:04:05"))
+		if err != nil {
+			return err
 		}
-		txt := "TSL哨兵云 " + time.Now().Format("2006-01-02 15:04:05")
-		fc = append(fc, fmt.Sprintf("[vout]drawtext=fontfile='%s':text='%s':x=20:y=h-56:fontsize=28:fontcolor=white:box=1:boxcolor=0x00000088[vwm]",
-			strings.ReplaceAll(font, "'", ""), txt))
+		defer os.Remove(png)
+		args = append(args, "-i", png)
+		fc = append(fc, fmt.Sprintf("[vout][%d:v]overlay=20:main_h-overlay_h-20[vwm]", len(inputs)))
 		args = append(args, "-filter_complex", strings.Join(fc, ";"), "-map", "[vwm]", "-map", "0:a?")
 	} else {
 		args = append(args, "-filter_complex", strings.Join(fc, ";"), "-map", "[vout]", "-map", "0:a?")
@@ -671,7 +766,14 @@ func (s *Server) startExport(cat, name string, cams []string, files []string, wm
 			if base := strings.TrimRight(strVal(s.notifyLoad()["public_url"]), "/"); base != "" {
 				link = base + "/api/library/dl?f=" + url.QueryEscape(fn)
 			}
-			_ = s.feishuSendText("TSL哨兵云 合成完成：" + strings.ReplaceAll(base, "_", " ") + "\n" + link)
+			txt := "TSL哨兵云 合成完成：" + strings.ReplaceAll(base, "_", " ") + "\n" + link
+			if err := s.feishuSendVideo(out, int(dur+0.5)); err != nil {
+				log.Printf("飞书视频推送失败, 改发链接: %v", err)
+				s.notifySaveLast(false, "视频推送失败(已发链接): "+err.Error())
+			} else {
+				s.notifySaveLast(true, "合成视频已推送飞书 "+base)
+			}
+			_ = s.feishuSendText(txt)
 		}
 	}()
 	return job

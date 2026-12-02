@@ -112,6 +112,15 @@ func (s *Server) sentryPushOnce(seen *map[string]bool, first *bool, statePath st
 			break
 		}
 		pushed++
+		// 配置 media=thumb 时再补一张首帧缩略图, 飞书里直接能看到画面
+		if strVal(c["media"]) == "thumb" && !s.carWriting() {
+			if tp, err := s.sentryThumb(n); err == nil {
+				if err := s.feishuSendImage(tp); err != nil {
+					log.Printf("哨兵缩略图推送失败 %s: %v", n, err)
+				}
+				os.Remove(tp)
+			}
+		}
 		for _, ev := range sentry {
 			if ev.Name == n {
 				s.notifySaveLast(true, "哨兵事件 "+n+" 已推送飞书")
@@ -157,4 +166,35 @@ func (s *Server) savePushState(path string, seen map[string]bool) {
 	if err := os.WriteFile(tmp, data, 0o600); err == nil {
 		_ = os.Rename(tmp, path)
 	}
+}
+
+// sentryThumb 取事件第一路的首帧做 480 宽缩略图, 供飞书图片消息。
+func (s *Server) sentryThumb(name string) (string, error) {
+	evs := s.Scanner.Events(false)["SentryClips"]
+	var url0 string
+	for _, ev := range evs {
+		if ev.Name == name && len(ev.Videos) > 0 {
+			url0 = ev.Videos[0].URL
+			break
+		}
+	}
+	if url0 == "" {
+		return "", fmt.Errorf("事件无视频: %s", name)
+	}
+	p, err := s.materialize(url0)
+	if err != nil {
+		return "", err
+	}
+	tf, err := os.CreateTemp("", "tslthumb-*.jpg")
+	if err != nil {
+		return "", err
+	}
+	tf.Close()
+	args := []string{"-hide_banner", "-loglevel", "error", "-y", "-i", p,
+		"-vf", "scale=480:-2", "-frames:v", "1", "-q:v", "3", tf.Name()}
+	if err := s.runFFmpeg(args, nil, 0); err != nil {
+		os.Remove(tf.Name())
+		return "", err
+	}
+	return tf.Name(), nil
 }

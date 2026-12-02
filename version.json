@@ -1,9 +1,12 @@
 {
  "app": "TSL哨兵云",
- "version": "3.2.295",
+ "version": "3.2.298",
  "component": "tesla-sentry-go",
  "date": "2026-12-02",
  "notes": [
+  "修飞书缩略图上传 234001: 图片接口表单字段改 image",
+  "飞书真视频推送: 合成完上传 mp4 发视频消息(超上限退链接); 哨兵自动推送补首帧缩略图",
+  "修复带水印导出/推送飞书必失败: 设备 ffmpeg 无 drawtext, 水印改 Go 渲染 PNG + overlay 叠图(先硬编再烧水印)",
   "合成视频/分片缓存改落数据盘(/mnt/tsf-storage/cache/comp), 不再占用 eMMC 根分区",
   "六路合成与导出一律硬解硬编(rkmpp+RGA), 失败自动回退 CPU",
   "修复导出/分享\"没有可导出的片段\": 事件文件在U盘镜像里时改走索引+stage 直读",
