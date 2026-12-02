@@ -3882,7 +3882,7 @@ function lvBufferThenPlay(v) {
       if (st) st.textContent = '';
       v.play().catch(() => {}); return;
     }
-    if (Date.now() - t0 > 8000) { if (st) st.textContent = ''; v.play().catch(() => {}); return; }
+    if (Date.now() - t0 > 20000) { if (st) st.textContent = ''; v.play().catch(() => {}); return; }
     if (st) st.textContent = '缓冲中…';
     setTimeout(tick, 300);
   };
@@ -3968,6 +3968,10 @@ function liveCompositePlay(list, ev) {
   let failed = false;
   const fail = () => {
     if (failed) return;
+    /* 仍处在合成模式且本流还挂着才报合成失败: 切去原生/单路后 #lv-video 无 src,
+       旧定时器/error 事件不得再污染画质按钮 (曾把原生档位盖成「合成无画面」) */
+    if (liveForceNative || liveCompFallback || (liveCam !== '__all' && liveCam !== '__quad')) return;
+    if (!vid.getAttribute('src')) return;
     failed = true;
     /* 全景合成卡住只提示, 不自动退回原生; 用户自己点"六路全景/原生"切换 */
     try { toast('全景合成无画面, 建议手动切到六路原生'); } catch (e) {}
@@ -3981,9 +3985,17 @@ function liveCompositePlay(list, ev) {
   }, { once: true });
   vid.addEventListener('error', fail, { once: true });
   vid._lvBase = ''; vid._lvSwapped = true;   /* 合成流不做 20 秒档替换 */
+  /* 六路硬解只有约 1.0x 实时, 冷缓存要整段拼完(约十几秒)才会回全片;
+     这段时间必须明说"合成中", 不能像以前那样 9 秒就判死并写"合成无画面" */
+  const st = document.getElementById('lv-status');
+  if (st) st.textContent = '合成中…（首次约 15 秒）';
   vid.src = liveCompositeUrl(list, lvGridQ(), LIVE_TAIL);
   try { vid.load(); } catch (e) {}
-  setTimeout(() => { if (!vid.isConnected) return; if (vid.readyState < 1) fail(); }, 9000);
+  setTimeout(() => {
+    if (!vid.isConnected || vid.readyState >= 1) return;
+    if (st) st.textContent = '';
+    fail();
+  }, 26000);
 }
 function lvUrl(u, full, qOverride) {
   const q = qOverride || liveQv();
@@ -3993,11 +4005,12 @@ function lvUrl(u, full, qOverride) {
   /* 先要 20 秒快速短档秒开 (与主播放器一致), 播到点再换完整档; full=true 取完整档 */
   return u + sep + 'q=' + q + (full ? '' : '&preview=' + PREV_SEC) + '&live=1';
 }
-/* 多路全景: 6/4 路同时拉 1080p/原画会把上行打满, 实测四路全黑。
-   全景统一压到 480p (单路仍按用户选择), 先保证每一路都能出画面。 */
+/* 多路全景画质与哨兵总览同口径: 选项全档一致, 原生多路按用户所选档显示并播放;
+   上行/转码顶不住时由 liveSyncTimer 自动降档 (只往下走), 与总览自动降档同保护。
+   服务端合成单流只支持 360p/480p, 超档落 480p (与总览合成格一致)。 */
 function lvGridQ() {
   const q = liveQv();
-  if (q === 'orig' || q === '1080p' || q === '720p') return '480p';
+  if (lvCompActive() && q !== '360p' && q !== '480p') return '480p';
   return q;
 }
 /* 实时浏览快速起播后换完整档: 播过预缓冲秒数就把 src 换成完整档并接回当前位置, 只换一次 */
@@ -4150,15 +4163,28 @@ document.addEventListener('webkitfullscreenchange', lvFsChange);
   if (bar) { bar.addEventListener('pointerdown', lvFsShowBar); bar.addEventListener('input', lvFsShowBar); }
   setInterval(() => { if (p && p.classList.contains('lvfs')) lvSyncBar(); }, 400);
 })();
-const LIVE_Q_ORDER = ['360p', '480p', '720p', 'orig'];
+const LIVE_Q_ORDER = ['360p', '480p', '720p', '1080p', 'orig'];
 function lvQText(q) { return q === 'orig' ? '原画' : q; }
 function lvQSync() {
   const b = document.getElementById('lv-q');
   if (b) b.textContent = lvQText(liveQv());
 }
+/* 当前实时浏览是否走服务端合成 (与 renderLive 的判定一致):
+   合成流只支持 360p/480p, 与哨兵总览合成格同口径 */
+function lvCompActive() {
+  if (!liveEv || liveCompFallback || liveForceNative) return false;
+  if (liveCam !== '__all' && liveCam !== '__quad') return false;
+  const vids = camSort(liveEv.videos || []);
+  const n = liveCam === '__quad'
+    ? ['front', 'left_repeater', 'back', 'right_repeater'].filter(c => vids.some(v => v.cam === c)).length
+    : vids.length;
+  return n >= 2;
+}
 function lvCycleQ() {
-  const ix = LIVE_Q_ORDER.indexOf(liveQv());
-  setLiveQ(LIVE_Q_ORDER[(ix + 1) % LIVE_Q_ORDER.length]);
+  /* 档位与哨兵总览一致: 合成 360p/480p; 单路/原生多路 360p→480p→720p→1080p→原画 */
+  const list = lvCompActive() ? ['360p', '480p'] : LIVE_Q_ORDER;
+  const i = list.indexOf(liveQv());
+  setLiveQ(list[(i < 0 ? 0 : i + 1) % list.length]);
 }
 function setLiveQ(v) {
   liveQ = v;
@@ -4242,6 +4268,13 @@ function renderLive(ev) {
     const useComp = (!liveCompFallback && !liveForceNative && list.length >= 2);
     lvModeSync(useComp ? 'comp' : 'native', list.length);
     if (useComp) {
+      /* 合成流只支持 360p/480p: 带着单路的高档切进全景时落回 480p, 按钮同步显示实际档 */
+      const cq = liveQv();
+      if (cq !== '360p' && cq !== '480p') {
+        liveQ = '480p';
+        try { localStorage.setItem(LIVE_Q_STORE_KEY, '480p'); } catch (e) {}
+        lvQSync();
+      }
       liveCompositePlay(list, ev);
     } else {
       vid.style.display = 'none';
@@ -4283,16 +4316,14 @@ function clearLiveGrid() {
 }
 function buildLiveGrid(vids) {
   const g = document.getElementById('lv-grid');
-  [...g.querySelectorAll('video')].forEach(v => { try { v.pause(); v.removeAttribute('src'); } catch (e) {} });
+  [...g.querySelectorAll('video')].forEach(v => { try { v.pause(); v.removeAttribute('src'); v.load(); } catch (e) {} });
   g.innerHTML = '';
   g.classList.add('on');
   g.classList.toggle('n1', vids.length === 1);
   const gq = lvGridQ();
-  if (gq !== liveQv()) {
-    try { toast('多路全景已按 ' + lvQText(gq) + ' 加载, 避免上行被 6 路打满'); } catch (e) {}
-    const qb = document.getElementById('lv-q');
-    if (qb) qb.textContent = lvQText(gq) + '·全景';
-  }
+  lvQSync();   /* 清掉合成失败残留的「合成无画面」角标, 恢复真实档位标签 */
+  g._lvDowngraded = false;
+  g._lvBuildAt = Date.now();
   vids.forEach((v, ix) => {
     const cell = document.createElement('div');
     cell.className = 'lvcell';
@@ -4339,6 +4370,19 @@ function buildLiveGrid(vids) {
       }
     });
     const lead = vs.find(v => !v.paused && !v.seeking) || vs[0];
+    /* 与哨兵总览同保护: 高挡多路全格 16 秒无 metadata = 上行顶不住; 或 ≥2 格 25 秒仍饿死
+       (转码队列被占, 实测左前翼/左B柱排不到) → 自动降一档再试, 只往下走, 480p 兜底不再降 */
+    const stuckN = vs.filter(v => v.readyState < 1).length;
+    const age0 = now0 - (g._lvBuildAt || now0);
+    if (!liveUserPaused && !g._lvDowngraded && (gq === '1080p' || gq === '720p' || gq === 'orig')
+        && vs.length >= 2 && ((stuckN === vs.length && age0 > 16000) || (stuckN >= 2 && age0 > 25000))) {
+      g._lvDowngraded = true;
+      const order = ['360p', '480p', '720p', '1080p', 'orig'];
+      const next = order[Math.max(0, order.indexOf(gq) - 1)];
+      try { toast('多路全景上行不足, 已自动降档 ' + lvQText(next)); } catch (e) {}
+      setLiveQ(next);
+      return;
+    }
     /* 换完整档会先把视频暂停, 数据到了要自己接着播; 用户主动暂停过就不插手 */
     if (!liveUserPaused) {
       vs.forEach(v => { if (v.paused && !v.ended && v.readyState >= 2) v.play().catch(() => {}); });
@@ -5508,26 +5552,6 @@ function netLive(j) {
     roll.textContent = t('网络已应用: 90 秒内确认连接, 否则自动回滚');
     roll.style.display = ''; row.style.display = '';
   } else { roll.style.display = 'none'; row.style.display = 'none'; }
-  const usb = j.usb || {};
-  const usbOn = usb.enabled !== false;
-  const usbMode = usb.mode === 'ecm' ? 'Linux/macOS (ECM)' : 'Windows (RNDIS)';
-  const usbCur = usb.current === 'ecm' ? 'ECM' : (usb.current === 'rndis' ? 'RNDIS' : '');
-  let usbLine = t('下次开机: ') + (usbOn ? usbMode : t('关闭（仅车机U盘）'));
-  usbLine += t(' · 当前: ') + (usbCur || t('关闭'));
-  if (usbOn && usb.present) {
-    usbLine += t(' · IP ') + ((usb.ipv4 || []).join(', ') || t('未获取')) +
-      (usb.carrier ? t(' · 电脑已接入') : t(' · 电脑未接入'));
-  }
-  if (usb.pending) usbLine += t(' · 重启后生效');
-  const usbLive = document.getElementById('net-usb-live');
-  if (usbLive) usbLive.textContent = usbLine;
-  const usbSel = document.getElementById('net-usb-mode');
-  if (usbSel && document.activeElement !== usbSel) {
-    usbSel.value = usb.mode || 'rndis';
-    usbSel.disabled = !usbOn;
-  }
-  const usbEn = document.getElementById('net-usb-enable');
-  if (usbEn && document.activeElement !== usbEn) usbEn.checked = usbOn;
 }
 async function netLoad() {
   try {
@@ -5596,20 +5620,6 @@ async function netSaveBootWifi() {
     if (j.ok) {
       netErr('');
       if (msg) { msg.textContent = t('已保存“') + ssid + t('”，重启盒子后会自动连接'); msg.style.display = ''; }
-      netLoad();
-    } else netErr(j.msg || t('保存失败'));
-  } catch (e) { netErr(t('保存失败')); }
-}
-async function netSaveUsbMode() {
-  const sel = document.getElementById('net-usb-mode');
-  const en = document.getElementById('net-usb-enable');
-  const msg = document.getElementById('net-usb-msg');
-  if (!sel) return;
-  try {
-    const j = await netPost('/api/net/usb', { mode: sel.value, enabled: !!(en && en.checked) });
-    if (j.ok) {
-      netErr('');
-      if (msg) { msg.textContent = t(j.msg || '已保存，重启盒子后生效'); msg.style.display = ''; }
       netLoad();
     } else netErr(j.msg || t('保存失败'));
   } catch (e) { netErr(t('保存失败')); }
@@ -6639,7 +6649,7 @@ async function refreshCarUsb() {
   if (!box) return;
   try {
     const j = await (await fetch('/api/usb/guard', {cache:'no-store'})).json();
-    carUsbManage = !!(j.manage || (!j.attached && !j.lun_backed));
+    carUsbManage = !j.attached;
     box.innerHTML = carUsbHtml(carUsbManage);
   } catch (e) { /* 保持上一帧 */ }
 }
@@ -7180,10 +7190,12 @@ async function usbAttach() {
   const r = await fetch('/api/usb/attach', { method: 'POST' });
   const j = await r.json();
   toast(j.ok ? '✅ 已连接车机U盘' : '❌ ' + j.msg);
+  await refreshCarUsb(); refreshWraps();
 }
 async function usbDetach() {
   const j = await (await fetch('/api/usb/detach', { method: 'POST' })).json();
   toast(j.ok ? '✅ ' + t('已恢复车机导出') : '❌ ' + t(j.msg));
+  await refreshCarUsb(); refreshWraps();
 }
 /* 行车锁: 车机写入(行车中)禁止读虚拟U盘镜像; 缓存/缩略图/预缓冲后台仍让路 */
 let DRIVE_LOCK_STATE = {on: true, locked: false, car_writing: false};

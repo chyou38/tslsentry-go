@@ -6,6 +6,7 @@ package web
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -41,15 +42,48 @@ func (s *Server) usbMountManage() error {
 	if err := os.MkdirAll(usbManageMount, 0o755); err != nil {
 		return err
 	}
+	// 镜像带 MBR 分区表：exFAT 在第一个分区里，必须按分区偏移挂载，
+	// 直接 loop 整盘会报 "exFAT file system is not found"。
+	opts := []string{"loop,rw"}
+	if off := usbImgPartitionOffset(s.Cfg.ImgPath); off > 0 {
+		opts = []string{fmt.Sprintf("loop,rw,offset=%d", off), "loop,rw"}
+	}
 	var last string
-	for _, typ := range []string{"exfat", "exfat-fuse"} {
-		out, err := exec.Command("mount", "-t", typ, "-o", "loop,rw", s.Cfg.ImgPath, usbManageMount).CombinedOutput()
-		if err == nil {
-			return nil
+	for _, opt := range opts {
+		for _, typ := range []string{"exfat", "exfat-fuse"} {
+			out, err := exec.Command("mount", "-t", typ, "-o", opt, s.Cfg.ImgPath, usbManageMount).CombinedOutput()
+			if err == nil {
+				return nil
+			}
+			last = typ + ": " + strings.TrimSpace(string(out))
 		}
-		last = typ + ": " + strings.TrimSpace(string(out))
 	}
 	return fmt.Errorf("挂载虚拟U盘失败（%s）", last)
+}
+
+// usbImgPartitionOffset 解析 MBR 第一个分区的起始字节偏移；无分区表返回 0。
+func usbImgPartitionOffset(path string) int64 {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0
+	}
+	defer f.Close()
+	var mbr [512]byte
+	if _, err := io.ReadFull(f, mbr[:]); err != nil {
+		return 0
+	}
+	if mbr[510] != 0x55 || mbr[511] != 0xAA {
+		return 0
+	}
+	e := mbr[446:462]
+	if e[4] == 0 { // 分区类型为空
+		return 0
+	}
+	start := uint32(e[8]) | uint32(e[9])<<8 | uint32(e[10])<<16 | uint32(e[11])<<24
+	if start == 0 {
+		return 0
+	}
+	return int64(start) * 512
 }
 
 // usbUnmountManage 卸载管理目录；未挂载视为成功。

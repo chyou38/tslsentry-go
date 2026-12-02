@@ -154,7 +154,6 @@ func (s *Server) netStatus() map[string]any {
 	base["wifi"] = wifi
 	base["roll_pending"] = false
 	base["bt"] = btStatus()
-	base["usb"] = s.usbNetStatus()
 	return base
 }
 
@@ -436,54 +435,6 @@ func (s *Server) netAP(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) netConfirm(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true, "msg": "无待确认变更"})
-}
-
-// /api/net/usb 目前只持久化 RNDIS/ECM 偏好；真实 gadget 切换在实机由 TeslaBox 主服务负责。
-func (s *Server) netUSB(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Mode    string `json:"mode"`
-		Enabled bool   `json:"enabled"`
-	}
-	if err := readJSONBody(r, &body, 1<<20); err != nil {
-		writeJSON(w, 400, map[string]any{"ok": false, "msg": "参数错误"})
-		return
-	}
-	if body.Mode != "rndis" && body.Mode != "ecm" {
-		writeJSON(w, 400, map[string]any{"ok": false, "msg": "模式无效"})
-		return
-	}
-	f := s.rtFile("usb-net.json")
-	data := fmt.Sprintf(`{"mode":%q,"enabled":%v}`, body.Mode, body.Enabled)
-	if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
-		writeJSON(w, 500, map[string]any{"ok": false, "msg": err.Error()})
-		return
-	}
-	_ = os.WriteFile(f, []byte(data), 0o644)
-	writeJSON(w, 200, map[string]any{"ok": true, "msg": "已保存，重启盒子后生效"})
-}
-
-func (s *Server) usbNetStatus() map[string]any {
-	st := map[string]any{"mode": "rndis", "enabled": true, "current": "", "present": false, "ipv4": []any{}, "carrier": false, "pending": false}
-	if data, err := os.ReadFile(s.rtFile("usb-net.json")); err == nil {
-		var v map[string]any
-		_ = json.Unmarshal(data, &v)
-		if m, ok := v["mode"].(string); ok {
-			st["mode"] = m
-		}
-		if e, ok := v["enabled"].(bool); ok {
-			st["enabled"] = e
-		}
-	}
-	for _, n := range []string{"usb0", "usb1"} {
-		if _, err := os.Stat("/sys/class/net/" + n); err == nil {
-			st["present"] = true
-			st["current"] = "rndis"
-			st["ipv4"] = ifaceIPv4(n)
-			st["carrier"] = readTrim("/sys/class/net/"+n+"/carrier") == "1"
-			break
-		}
-	}
-	return st
 }
 
 // ---------- 蓝牙 ----------
