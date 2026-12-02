@@ -3968,6 +3968,10 @@ function liveCompositePlay(list, ev) {
   let failed = false;
   const fail = () => {
     if (failed) return;
+    /* 仍处在合成模式且本流还挂着才报合成失败: 切去原生/单路后 #lv-video 无 src,
+       旧定时器/error 事件不得再污染画质按钮 (曾把原生档位盖成「合成无画面」) */
+    if (liveForceNative || liveCompFallback || (liveCam !== '__all' && liveCam !== '__quad')) return;
+    if (!vid.getAttribute('src')) return;
     failed = true;
     /* 全景合成卡住只提示, 不自动退回原生; 用户自己点"六路全景/原生"切换 */
     try { toast('全景合成无画面, 建议手动切到六路原生'); } catch (e) {}
@@ -3993,13 +3997,12 @@ function lvUrl(u, full, qOverride) {
   /* 先要 20 秒快速短档秒开 (与主播放器一致), 播到点再换完整档; full=true 取完整档 */
   return u + sep + 'q=' + q + (full ? '' : '&preview=' + PREV_SEC) + '&live=1';
 }
-/* 多路全景画质: 选项与哨兵总览一致全档可选, 但原生多路高挡会把上行/转码队列顶死
-   (实测左前翼/左B柱永远排不到转码), 播放统一保护到 480p 并提示; 单路仍按用户所选档。
+/* 多路全景画质与哨兵总览同口径: 选项全档一致, 原生多路按用户所选档显示并播放;
+   上行/转码顶不住时由 liveSyncTimer 自动降档 (只往下走), 与总览自动降档同保护。
    服务端合成单流只支持 360p/480p, 超档落 480p (与总览合成格一致)。 */
 function lvGridQ() {
   const q = liveQv();
   if (lvCompActive() && q !== '360p' && q !== '480p') return '480p';
-  if ((liveCam === '__all' || liveCam === '__quad') && (q === 'orig' || q === '1080p' || q === '720p')) return '480p';
   return q;
 }
 /* 实时浏览快速起播后换完整档: 播过预缓冲秒数就把 src 换成完整档并接回当前位置, 只换一次 */
@@ -4305,18 +4308,14 @@ function clearLiveGrid() {
 }
 function buildLiveGrid(vids) {
   const g = document.getElementById('lv-grid');
-  [...g.querySelectorAll('video')].forEach(v => { try { v.pause(); v.removeAttribute('src'); } catch (e) {} });
+  [...g.querySelectorAll('video')].forEach(v => { try { v.pause(); v.removeAttribute('src'); v.load(); } catch (e) {} });
   g.innerHTML = '';
   g.classList.add('on');
   g.classList.toggle('n1', vids.length === 1);
   const gq = lvGridQ();
   lvQSync();   /* 清掉合成失败残留的「合成无画面」角标, 恢复真实档位标签 */
-  if (gq !== liveQv()) {
-    try { toast('多路全景已按 ' + lvQText(gq) + ' 加载, 避免上行被 6 路打满'); } catch (e) {}
-    const qb = document.getElementById('lv-q');
-    if (qb) qb.textContent = lvQText(gq) + '·全景';
-  }
   g._lvDowngraded = false;
+  g._lvBuildAt = Date.now();
   vids.forEach((v, ix) => {
     const cell = document.createElement('div');
     cell.className = 'lvcell';
@@ -4363,11 +4362,12 @@ function buildLiveGrid(vids) {
       }
     });
     const lead = vs.find(v => !v.paused && !v.seeking) || vs[0];
-    /* 与哨兵总览同保护: 高挡多路 16 秒仍全格无 metadata = 上行顶不住, 自动降一档再试,
-       只往下走 (1080p→720p→480p), 480p 兜底不再降; 选项本身仍与总览一致全档可选 */
+    /* 与哨兵总览同保护: 高挡多路全格 16 秒无 metadata = 上行顶不住; 或 ≥2 格 25 秒仍饿死
+       (转码队列被占, 实测左前翼/左B柱排不到) → 自动降一档再试, 只往下走, 480p 兜底不再降 */
+    const stuckN = vs.filter(v => v.readyState < 1).length;
+    const age0 = now0 - (g._lvBuildAt || now0);
     if (!liveUserPaused && !g._lvDowngraded && (gq === '1080p' || gq === '720p' || gq === 'orig')
-        && vs.length >= 2 && vs.every(v => v.readyState < 1)
-        && now0 - (vs[0]._srcAt || 0) > 16000) {
+        && vs.length >= 2 && ((stuckN === vs.length && age0 > 16000) || (stuckN >= 2 && age0 > 25000))) {
       g._lvDowngraded = true;
       const order = ['360p', '480p', '720p', '1080p', 'orig'];
       const next = order[Math.max(0, order.indexOf(gq) - 1)];
