@@ -110,6 +110,13 @@ html[data-theme="light"] .tab.active { background:#17191c; color:#fff; }
   color:var(--text); font-variant-numeric:tabular-nums; white-space:nowrap;
   overflow:hidden; text-overflow:ellipsis; }
 .syscell .v .u { font-size:10px; font-weight:400; color:var(--muted2); margin-left:1px; }
+@media (max-width:640px){
+  /* 手机 3 列只能给每格 ~95px: 内存 638MB/1.9GB、读写 0.1/0.0MB/s 会被截成省略号, 缩字号保住完整值 */
+  .sysgrid { gap:5px; margin-right:20px; }
+  .syscell { padding:5px 5px 6px; }
+  .syscell .v { font-size:11px; }
+  .syscell .v .u { font-size:9px; }
+}
 .stortog { position:absolute; right:4px; bottom:3px; width:22px; height:20px; padding:0; border:0; border-radius:6px;
   background:transparent; color:var(--muted2); cursor:pointer; display:flex; align-items:center; justify-content:center;
   -webkit-tap-highlight-color:transparent; }
@@ -121,16 +128,20 @@ html[data-theme="light"] .tab.active { background:#17191c; color:#fff; }
 #theme:hover { color:var(--text); }
 @media (max-width:640px){
   /* 顶栏压成两行: 第一行 标题+同步状态+主题/设置, 第二行 页签(每行 3 个, 超出自动换行) */
-  header { padding:9px 12px 8px; gap:8px; }
-  header h1 { font-size:15px; }
-  header h1 .blogo { width:28px; height:28px; }
+  /* 手机窄屏: 品牌名+温度网速+4个图标要塞进 390px 一行, 字号和间距都要收紧 */
+  header { padding:9px 10px 8px; gap:5px; }
+  header h1 { font-size:13px; letter-spacing:0; min-width:0; flex:0 1 auto; }
+  header h1 #bname { overflow:hidden; text-overflow:ellipsis; }
+  header h1 .blogo { width:24px; height:24px; margin-right:4px; }
   header .sub { display:none; }
-  #live { order:2; margin-left:0; max-width:none; padding:4px 7px; }
-  #topstat { order:3; margin-left:auto; font-size:10.5px; padding:4px 8px; gap:5px; }
+  #live { order:2; margin-left:0; max-width:none; padding:3px 6px; }
+  #topstat { order:3; margin-left:auto; font-size:10px; padding:3px 7px; gap:4px; }
   #topstat .ts-cpu, #topstat .ts-tx { display:none; }
   #topstat[style*="display: none"] + #libbtn { margin-left:auto; }
   #libbtn { order:4; margin-left:0; }
   #theme { order:5; margin-left:0; } #gear { order:6; margin-left:0; } #out { order:7; margin-left:0; }
+  #libbtn, #theme, #gear { width:31px; height:29px; border-radius:9px; }
+  #libbtn .ic, #theme .ic, #gear .ic { width:17px; height:17px; }
   /* 页签: 「分段控件」—— 灰槽里浮起一块选中的;
      每行最多 3 个, 5 个页签排成 3+2 两行, 保证每个标题都完整显示不被截断;
      计数收成右侧小徽章, 「实时浏览」没有计数也不会跟旁边几个对不齐 */
@@ -1134,3 +1145,10 @@ html[data-style="pixel"] .stylepick .sw i { border:1px solid var(--line); }
 .libjob .ljf { height:100%; width:0; background:linear-gradient(90deg,#3b82f6,#60a5fa); transition:width .35s ease; }
 .libjob .ljf.pending { width:35% !important; animation: ljslide 1.1s ease-in-out infinite alternate; }
 @keyframes ljslide { from { transform:translateX(-40%); } to { transform:translateX(190%); } }
+
+/* 360px 级小屏: 品牌名让位, 保证四个图标留在第一行 */
+@media (max-width:380px){
+  header { gap:4px; }
+  header h1 #bname { display:none; }
+  #topstat { font-size:9.5px; padding:3px 6px; gap:3px; }
+}

@@ -46,7 +46,7 @@ import (
 var assets embed.FS
 
 // Version 由 -ldflags 注入；开发构建显示 dev。
-var Version = "3.2.306"
+var Version = "3.2.311"
 
 // Server 持有配置、扫描器与合成器。
 type Server struct {
@@ -731,7 +731,9 @@ func (s *Server) fileOp(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, 200, map[string]any{"ok": true})
 	default:
-		_ = media.ServeLocal(w, r, full, "application/octet-stream")
+		if err := media.ServeLocal(w, r, full, "application/octet-stream"); err != nil {
+			writeJSON(w, 404, map[string]any{"ok": false, "msg": "文件不存在"})
+		}
 	}
 }
 
