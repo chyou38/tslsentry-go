@@ -296,19 +296,6 @@
     <div class="brandrow"><input class="ninput" id="net-boot-psk" type="password" placeholder="WiFi 密码 (8-63 位)" autocomplete="new-password"></div>
     <div class="brandrow"><button class="primary" onclick="netSaveBootWifi()">保存，重启后自动连接</button></div>
     <div class="hint" id="net-boot-msg" style="display:none"></div>
-    <b style="font-size:13px;margin-top:10px;display:block">USB 直连电脑</b>
-    <div class="hint" id="net-usb-live">--</div>
-    <label class="nrow"><span>USB 网络开关</span><input type="checkbox" id="net-usb-enable"></label>
-    <div class="hint">关闭后只保留车机虚拟 U 盘，不再创建 usb0；开启后才建 USB 网卡。打开/关闭都要重启盒子生效。</div>
-    <div class="brandrow">
-      <select id="net-usb-mode" class="storage-select">
-        <option value="rndis">Windows（RNDIS，免驱）</option>
-        <option value="ecm">Linux / macOS（ECM，免驱）</option>
-      </select>
-    </div>
-    <div class="brandrow"><button class="primary" onclick="netSaveUsbMode()">保存 USB 网络设置</button></div>
-    <div class="hint">开启时：盒子 10.10.10.2，电脑 DHCP 10.10.10.3；浏览器开 http://10.10.10.2。切换会重建 USB 复合设备，车机虚拟 U 盘会短暂断开，请在不写盘时操作；保存后重启生效。</div>
-    <div class="hint" id="net-usb-msg" style="display:none"></div>
     <b style="font-size:13px;margin-top:10px;display:block">个人热点</b>
     <div class="hint" id="net-ap-live">--</div>
     <div class="brandrow">

@@ -46,7 +46,7 @@ import (
 var assets embed.FS
 
 // Version 由 -ldflags 注入；开发构建显示 dev。
-var Version = "3.2.278"
+var Version = "3.2.279"
 
 // Server 持有配置、扫描器与合成器。
 type Server struct {
@@ -390,8 +390,6 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 		s.netWiFiAuto(w, r)
 	case path == "/api/net/ap" && r.Method == http.MethodPost:
 		s.netAP(w, r)
-	case path == "/api/net/usb" && r.Method == http.MethodPost:
-		s.netUSB(w, r)
 	case path == "/api/net/confirm" && r.Method == http.MethodPost:
 		s.netConfirm(w, r)
 	case path == "/api/net/bt" && r.Method == http.MethodPost:

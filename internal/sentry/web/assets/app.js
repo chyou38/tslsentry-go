@@ -5508,26 +5508,6 @@ function netLive(j) {
     roll.textContent = t('网络已应用: 90 秒内确认连接, 否则自动回滚');
     roll.style.display = ''; row.style.display = '';
   } else { roll.style.display = 'none'; row.style.display = 'none'; }
-  const usb = j.usb || {};
-  const usbOn = usb.enabled !== false;
-  const usbMode = usb.mode === 'ecm' ? 'Linux/macOS (ECM)' : 'Windows (RNDIS)';
-  const usbCur = usb.current === 'ecm' ? 'ECM' : (usb.current === 'rndis' ? 'RNDIS' : '');
-  let usbLine = t('下次开机: ') + (usbOn ? usbMode : t('关闭（仅车机U盘）'));
-  usbLine += t(' · 当前: ') + (usbCur || t('关闭'));
-  if (usbOn && usb.present) {
-    usbLine += t(' · IP ') + ((usb.ipv4 || []).join(', ') || t('未获取')) +
-      (usb.carrier ? t(' · 电脑已接入') : t(' · 电脑未接入'));
-  }
-  if (usb.pending) usbLine += t(' · 重启后生效');
-  const usbLive = document.getElementById('net-usb-live');
-  if (usbLive) usbLive.textContent = usbLine;
-  const usbSel = document.getElementById('net-usb-mode');
-  if (usbSel && document.activeElement !== usbSel) {
-    usbSel.value = usb.mode || 'rndis';
-    usbSel.disabled = !usbOn;
-  }
-  const usbEn = document.getElementById('net-usb-enable');
-  if (usbEn && document.activeElement !== usbEn) usbEn.checked = usbOn;
 }
 async function netLoad() {
   try {
@@ -5596,20 +5576,6 @@ async function netSaveBootWifi() {
     if (j.ok) {
       netErr('');
       if (msg) { msg.textContent = t('已保存“') + ssid + t('”，重启盒子后会自动连接'); msg.style.display = ''; }
-      netLoad();
-    } else netErr(j.msg || t('保存失败'));
-  } catch (e) { netErr(t('保存失败')); }
-}
-async function netSaveUsbMode() {
-  const sel = document.getElementById('net-usb-mode');
-  const en = document.getElementById('net-usb-enable');
-  const msg = document.getElementById('net-usb-msg');
-  if (!sel) return;
-  try {
-    const j = await netPost('/api/net/usb', { mode: sel.value, enabled: !!(en && en.checked) });
-    if (j.ok) {
-      netErr('');
-      if (msg) { msg.textContent = t(j.msg || '已保存，重启盒子后生效'); msg.style.display = ''; }
       netLoad();
     } else netErr(j.msg || t('保存失败'));
   } catch (e) { netErr(t('保存失败')); }
