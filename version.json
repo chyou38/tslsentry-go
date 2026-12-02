@@ -9,5 +9,6 @@
     "OTA 支持一键自更新：下载 Release 资产 tslsentryd-arm64，校验 sha256/ELF 后原子替换并重启，失败不动原文件，保留 .prev 可回滚",
     "OTA 发布源：main=稳定版、beta=测试版；发布只需打 tag 并挂同名二进制资产"
   ],
-  "sha256": "7411b6b18b49815874cdfce305e6dcba089c7cb75b57b6ac031caede3245a71a"
+  "sha256": "ece0238b338531a0e47e3215995b259c9ada3f2035b3b34379a4e5deafe4fec6",
+  "size": 8781986
 }
