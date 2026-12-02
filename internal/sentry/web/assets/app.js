@@ -2591,11 +2591,12 @@ async function refreshLive() {
     // 缓存区: 已缓存 / 用户分配额度; 未设额度才回退到已缓存+盘剩余
     /* 数据盘占用卡: 统一显示「容量 / 实际占用」, 实际占用扣掉虚拟U盘镜像, 不被镜像撑成 90%+ */
     const xfsUsed = dk.disk_file_used != null ? dk.disk_file_used : dk.disk_used;
+    const xfsTotal = dk.disk_area_total != null ? dk.disk_area_total : dk.disk_total;
     const xfsSet = (id, bar) => {
       const v = document.getElementById(id);
       if (!v) return;
-      const pct = dk.disk_total ? Math.min(100, (xfsUsed * 100 / dk.disk_total)) : 0;
-      v.textContent = fsz(dk.disk_total || 0) + ' / ' + fsz(xfsUsed || 0) + ' · ' + pct.toFixed(1) + '%';
+      const pct = xfsTotal ? Math.min(100, (xfsUsed * 100 / xfsTotal)) : 0;
+      v.textContent = fsz(xfsTotal || 0) + ' / ' + fsz(xfsUsed || 0) + ' · ' + pct.toFixed(1) + '%';
       const b = document.getElementById(bar);
       if (b) { b.style.width = pct.toFixed(1) + '%'; b.style.background = storColor(pct); }
     };
@@ -3079,9 +3080,10 @@ async function pollDataDisk() {
     const fsz = n => n >= 1073741824 ? (n / 1073741824).toFixed(1) + 'GB' : Math.round(n / 1048576) + 'MB';
     /* 数据盘按「分区容量 / 实际占用」显示：实际占用扣掉虚拟U盘镜像, 不被镜像撑成 90%+ */
     const fileUsed = (d.data_file_used !== undefined) ? d.data_file_used : (d.data_used || 0);
-    const dp = d.data_total ? Math.min(100, Math.round(fileUsed * 100 / d.data_total)) : 0;
+    const areaTotal = (d.data_area_total !== undefined) ? d.data_area_total : (d.data_total || 0);
+    const dp = areaTotal ? Math.min(100, fileUsed * 100 / areaTotal) : 0;
     const av = document.getElementById('pwarc'), ab = document.getElementById('pwarcbar');
-    if (av) av.textContent = fsz(d.data_total || 0) + ' / ' + fsz(fileUsed) + ' · ' + dp.toFixed(1) + '%';
+    if (av) av.textContent = fsz(areaTotal || 0) + ' / ' + fsz(fileUsed) + ' · ' + dp.toFixed(1) + '%';
     if (ab) { ab.style.width = dp + '%'; ab.style.background = storColor(dp); }
     const fv = document.getElementById('pwfm4'), fb2 = document.getElementById('pwfm4bar');
     if (fv) fv.textContent = fsz(d.derived_used || 0);

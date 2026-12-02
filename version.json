@@ -1,18 +1,18 @@
 {
   "app": "TSL哨兵云",
-  "version": "3.2.271",
+  "version": "3.2.272",
   "component": "sy910-go",
   "date": "2026-12-02",
   "notes": [
+    "数据盘（XFS）容量与占用都排除虚拟U盘镜像，只显示真实数据区可用/已用",
     "数据盘（XFS）改为显示「容量 / 实际占用」：扣掉虚拟U盘镜像，不再被镜像撑成 90%+",
     "车辆个性化顶部新增车机U盘写入条：连接后可真实写入锁车音与 Wraps 涂装，写完一键恢复车机导出",
     "下线车机U盘网页文件管理（上传/删除/移动/复制/重命名）与自愈状态条，虚拟磁盘页只留性能开关与存储信息",
     "3.2.268 转正：OTA 自更新全链路已实测通过",
     "OTA 链路固化：清单优先 GitHub API、一键发布脚本、source 显示修正",
     "OTA 自更新回归验证：验证 API 清单→Release 资产→sha256→原子替换全链路",
-    "OTA 清单优先走 GitHub Contents API，刚发布的新版本不再被分支 CDN 缓存挡住",
-    "OTA 支持一键自更新：下载 Release 资产 tslsentryd-arm64，校验 sha256/ELF 后原子替换并重启，失败不动原文件，保留 .prev 可回滚"
+    "OTA 清单优先走 GitHub Contents API，刚发布的新版本不再被分支 CDN 缓存挡住"
   ],
-  "sha256": "2374a76c30abd2c88b7ef1c5110869da0fcfc09a3e6c9ac7bc7ed7dcdc8a2413",
+  "sha256": "c7c8ec8b77e36c68a8de3f764d4e66247033e8102af011c47601e758c3c7553d",
   "size": 8781986
 }
