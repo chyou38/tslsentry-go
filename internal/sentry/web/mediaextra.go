@@ -769,21 +769,31 @@ func (s *Server) startExport(cat, name string, cams []string, files []string, wm
 					break
 				}
 			}
-			if cerr := s.feishuSendCard(s.compositeCard(fn, cams, int(dur+0.5), si.Size(), loc, time.Now().Unix())); cerr != nil {
+			// 封面抽一帧上传一次: 卡片缩略图 + 视频消息封面共用
+			imgKey := ""
+			jpg := filepath.Join(os.TempDir(), fmt.Sprintf("tfc-c-%d.jpg", time.Now().UnixNano()))
+			if exec.Command("/usr/local/bin/ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+				"-ss", "0.5", "-i", out, "-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "3", jpg).Run() == nil {
+				if k, err := s.feishuUpload(jpg, "image", 0); err == nil {
+					imgKey = k
+				}
+				os.Remove(jpg)
+			}
+			if cerr := s.feishuSendCard(s.compositeCard(fn, cams, int(dur+0.5), si.Size(), loc, time.Now().Unix(), cat, name, imgKey)); cerr != nil {
 				log.Printf("飞书合成卡片失败: %v", cerr)
 			}
-			link := ""
-			if base := strings.TrimRight(strVal(s.notifyLoad()["public_url"]), "/"); base != "" {
-				link = base + "/api/library/dl?f=" + url.QueryEscape(fn)
-			}
-			txt := "TSL哨兵云 合成完成：" + strings.ReplaceAll(base, "_", " ") + "\n" + link
-			if err := s.feishuSendVideo(out, int(dur+0.5)); err != nil {
+			if err := s.feishuSendVideo(out, int(dur+0.5), imgKey); err != nil {
+				// 视频发不出去(超上限等)才兜底发链接文字
 				log.Printf("飞书视频推送失败, 改发链接: %v", err)
+				link := ""
+				if base := strings.TrimRight(strVal(s.notifyLoad()["public_url"]), "/"); base != "" {
+					link = base + "/api/library/dl?f=" + url.QueryEscape(fn)
+				}
+				_ = s.feishuSendText("TSL哨兵云 合成完成：" + strings.ReplaceAll(base, "_", " ") + "\n" + link)
 				s.notifySaveLast(false, "视频推送失败(已发链接): "+err.Error())
 			} else {
 				s.notifySaveLast(true, "合成视频已推送飞书 "+base)
 			}
-			_ = s.feishuSendText(txt)
 		}
 	}()
 	return job

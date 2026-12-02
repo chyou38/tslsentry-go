@@ -213,18 +213,12 @@ func (s *Server) eventCard(cat string, ev clips.Event, test bool) map[string]any
 	}
 }
 
-// 后台合成卡: 浅蓝头 + 合成封面 + 时间/位置/镜头/时长大小 + 查看录像(作品库)
-func (s *Server) compositeCard(fn string, cams []string, dur int, size int64, loc string, created int64) map[string]any {
+// 后台合成卡: 蓝头 + 合成封面 + 时间/位置/镜头/时长大小 + 查看录像(深链源事件)
+func (s *Server) compositeCard(fn string, cams []string, dur int, size int64, loc string, created int64, cat, name, imgKey string) map[string]any {
 	elems := []any{}
-	jpg := filepath.Join(os.TempDir(), fmt.Sprintf("tfc-c-%d.jpg", time.Now().UnixNano()))
-	out := filepath.Join(s.Cfg.LibDir, fn)
-	if exec.Command("/usr/local/bin/ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-		"-ss", "0.5", "-i", out, "-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "3", jpg).Run() == nil {
-		if key, err := s.feishuUpload(jpg, "image", 0); err == nil && key != "" {
-			elems = append(elems, map[string]any{"tag": "img", "img_key": key,
-				"alt": map[string]any{"tag": "plain_text", "content": "合成封面"}})
-		}
-		os.Remove(jpg)
+	if imgKey != "" {
+		elems = append(elems, map[string]any{"tag": "img", "img_key": imgKey,
+			"alt": map[string]any{"tag": "plain_text", "content": "合成封面"}})
 	}
 	names := make([]string, 0, len(cams))
 	for _, c := range cams {
@@ -244,7 +238,7 @@ func (s *Server) compositeCard(fn string, cams []string, dur int, size int64, lo
 		map[string]any{"tag": "action", "actions": []any{map[string]any{
 			"tag": "button", "type": "primary",
 			"text": map[string]any{"tag": "plain_text", "content": "查看录像"},
-			"url":  strings.TrimRight(strVal(s.notifyLoad()["public_url"]), "/") + "/?lib=1",
+			"url":  s.evDeepLink(cat, name),
 		}}},
 	)
 	return map[string]any{

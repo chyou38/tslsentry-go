@@ -97,7 +97,7 @@ func (s *Server) feishuUpload(path, kind string, dur int) (string, error) {
 	} else {
 		_ = w.WriteField("file_type", "mp4")
 		_ = w.WriteField("file_name", filepath.Base(path))
-		_ = w.WriteField("duration", strconv.Itoa(dur))
+		_ = w.WriteField("duration", strconv.Itoa(dur*1000)) // 飞书 duration 单位毫秒
 	}
 	field := "file"
 	if kind == "image" {
@@ -150,12 +150,17 @@ func (s *Server) feishuUpload(path, kind string, dur int) (string, error) {
 }
 
 // feishuSendVideo 上传 mp4 并以视频消息发出; 太大/失败返回错误由调用方退链接。
-func (s *Server) feishuSendVideo(path string, dur int) error {
+func (s *Server) feishuSendVideo(path string, dur int, imageKey string) error {
 	key, err := s.feishuUpload(path, "mp4", dur)
 	if err != nil {
 		return err
 	}
-	return s.feishuSendMsg("media", `{"file_key":`+strconv.Quote(key)+`}`)
+	content := `{"file_key":` + strconv.Quote(key)
+	if imageKey != "" {
+		content += `,"image_key":` + strconv.Quote(imageKey) // 视频消息封面缩略图
+	}
+	content += `}`
+	return s.feishuSendMsg("media", content)
 }
 
 func (s *Server) feishuSendImage(path string) error {
