@@ -15,7 +15,7 @@ html[data-theme="light"] {
   --accent:#e8443f; --blue:#2f6ee0; --shadow:0 2px 10px #0f172a14; --headline:#0f172a0d;
   --amberbg:rgba(245,158,11,.16); --amber:#9a5b00; --amberb:#875000; --amberline:rgba(245,158,11,.34);
 }
-* { box-sizing: border-box; margin: 0; padding: 0; }
+* { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 body { background:var(--bg); color:var(--text); font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
   transition:background .25s,color .25s; }
 /* 内联 SVG 图标: 尺寸跟字号走 (1em), 颜色吃 currentColor, 所以深浅色/四套风格都不用单独改 */
