@@ -1,10 +1,12 @@
 {
-  "version": "3.2.314",
+  "version": "3.2.315",
   "channel": "beta",
-  "sha256": "bf0249c31e299826377d628ba3958dc2b0d52609bc8cb7eb91f0bc040814c1f5",
+  "sha256": "23509b5d0780db64df3cf213855ae171aca08a7b4d890eea1953c4421c8a15a7",
   "size": 9240738,
   "date": "2026-12-03",
+  "binary_url": "https://gh-proxy.com/https://github.com/chyou38/tslsentry-go/releases/download/v3.2.315-beta/tslsentryd-arm64",
   "notes": [
-    "手机连上盒子热点后，系统联网探测地址(/redirect、/generate_204、/hotspot-detect 等)改为返回可进后台的欢迎页；登录后不再跳回探测地址；浏览器访问未知页面统一回首页，仅 /api/* 保留未迁移提示"
+    "OTA 下载失败修复：国内直连 github.com 常超时，下载改为直连失败后自动切换 gh-proxy / ghfast / ghproxy 加速镜像，更新源清单同样增加镜像兜底",
+    "手机联网探测地址(/redirect、/generate_204、/hotspot-detect 等)返回可进后台的欢迎页，登录后不再跳回探测地址，未知页面统一回首页"
   ]
 }

@@ -71,6 +71,7 @@ func (s *Server) otaManifest() (map[string]any, string, error) {
 		return m, "https://api.github.com/" + repo + "@" + branch, nil
 	}
 	srcs := []string{
+		"https://gh-proxy.com/https://raw.githubusercontent.com/" + repo + "/" + branch + "/version.json",
 		"https://ghfast.top/https://raw.githubusercontent.com/" + repo + "/" + branch + "/version.json",
 		"https://fastly.jsdelivr.net/gh/" + repo + "@" + branch + "/version.json",
 		"https://gcore.jsdelivr.net/gh/" + repo + "@" + branch + "/version.json",
@@ -244,14 +245,49 @@ func (s *Server) otaApply(w http.ResponseWriter, r *http.Request) {
 	go s.otaRestart()
 }
 
-// otaDownload 流式下载并校验 sha256（清单没给 sha256 时只校验大小与 ELF magic）。
+// otaDownload 依次尝试直连与镜像源下载，并校验 sha256（清单没给 sha256 时只校验大小与 ELF magic）。
+// 国内多数宽带直连 github.com 超时，只靠直连会让 OTA 永远失败，所以备几个 GitHub 加速镜像。
 func (s *Server) otaDownload(raw, sha, dir string) (string, error) {
-	u := raw
-	if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
+	if !strings.HasPrefix(raw, "http://") && !strings.HasPrefix(raw, "https://") {
 		return "", fmt.Errorf("binary_url 非法")
 	}
-	cli := &http.Client{Timeout: 90 * time.Second}
-	resp, err := cli.Get(u)
+	var lastErr error
+	for _, u := range otaMirrors(raw) {
+		p, err := otaFetchOne(u, sha, dir)
+		if err == nil {
+			return p, nil
+		}
+		lastErr = err
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("没有可用的下载源")
+	}
+	return "", lastErr
+}
+
+// otaMirrors 生成下载候选：先原地址，再对 GitHub 域名追加国内可达的加速镜像前缀。
+func otaMirrors(raw string) []string {
+	out := []string{raw}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return out
+	}
+	switch u.Host {
+	case "github.com", "raw.githubusercontent.com", "objects.githubusercontent.com":
+		for _, p := range []string{"https://gh-proxy.com/", "https://ghfast.top/", "https://ghproxy.net/"} {
+			out = append(out, p+raw)
+		}
+	}
+	return out
+}
+
+func otaFetchOne(u, sha, dir string) (string, error) {
+	req, err := http.NewRequest(http.MethodGet, u, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "tslsentry-ota")
+	resp, err := (&http.Client{Timeout: 45 * time.Second}).Do(req)
 	if err != nil {
 		return "", err
 	}
