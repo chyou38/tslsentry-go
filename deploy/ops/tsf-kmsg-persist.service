@@ -1,0 +1,14 @@
+[Unit]
+Description=TSL哨兵云 内核日志落盘（逐行 fsync 到 eMMC）
+After=local-fs.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/tsf-kmsg-persist.py
+Restart=always
+RestartSec=3
+Nice=10
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=multi-user.target
