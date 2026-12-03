@@ -46,7 +46,23 @@ import (
 var assets embed.FS
 
 // Version 由 -ldflags 注入；开发构建显示 dev。
-var Version = "3.2.311"
+var Version = "3.2.312"
+
+// captiveProbe 是手机/电脑连上盒子热点后，系统用来判断"这个 WiFi 要不要登录"的探测路径。
+// iOS 的 CNA、Android 的 generate_204、Windows 的 connecttest 都会打这些地址；
+// 以前 Go 版把它们当未知接口回 501 JSON，手机上只看到一坨 {"ok":false}，弹不出登录页。
+var captiveProbe = map[string]bool{
+	"/redirect":                  true,
+	"/hotspot-detect.html":       true,
+	"/library/test/success.html": true,
+	"/hotspot-detect":            true,
+	"/success.txt":               true,
+	"/generate_204":              true,
+	"/gen_204":                   true,
+	"/connecttest.txt":           true,
+	"/ncsi.txt":                  true,
+	"/canonical.html":            true,
+}
 
 // Server 持有配置、扫描器与合成器。
 type Server struct {
@@ -119,6 +135,11 @@ func (s *Server) Handler() http.Handler { return http.HandlerFunc(s.route) }
 
 func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
+	// 热点登录探测：未登录也要能回，手机才会弹"登录到网络"并落到后台。
+	if captiveProbe[path] {
+		s.captivePortal(w, r)
+		return
+	}
 	// 登录页/PWA 需要未登录也能拿到静态品牌资源，否则浏览器控制台会报 manifest/sw/logo 401 或语法错误。
 	public := path == "/manifest.webmanifest" || path == "/icon-192.png" || path == "/icon-512.png" ||
 		path == "/favicon.ico" || path == "/sw.js" || path == "/api/brand/logo"
@@ -413,6 +434,11 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, 200, map[string]any{"ok": true, "msg": "已删除"})
 	default:
+		// 浏览器点到不存在的页面（旧书签、旧版链接）：带回首页，别把 JSON 接口提示糊到脸上。
+		if !strings.HasPrefix(path, "/api/") && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+			http.Redirect(w, r, "/", http.StatusFound)
+			return
+		}
 		writeJSON(w, http.StatusNotImplemented, map[string]any{
 			"ok": false, "msg": "该接口在 Go 版尚未迁移：" + path,
 		})
@@ -420,6 +446,27 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 }
 
 // ---------- UI ----------
+
+// captivePortal 给系统探测返回一个"能点进后台"的欢迎页。
+// 关键是不能回 204/纯文本，否则手机认为这个 WiFi 可以直接上网，不会弹登录页。
+func (s *Server) captivePortal(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	page := `<!doctype html><html lang="zh"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TSL哨兵云</title>
+<style>body{margin:0;background:#0e0f13;color:#e8eaef;font:16px/1.7 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;
+display:flex;min-height:100vh;align-items:center;justify-content:center;padding:24px;box-sizing:border-box}
+.card{max-width:420px;width:100%;background:#171922;border:1px solid #262a36;border-radius:16px;padding:24px;text-align:center}
+h1{font-size:20px;margin:0 0 6px}p{color:#9aa3b5;margin:8px 0}
+a.btn{display:block;text-align:center;margin-top:18px;background:#e5484d;color:#fff;text-decoration:none;
+padding:14px;border-radius:12px;font-weight:600}</style></head><body><div class="card">
+<h1>TSL哨兵云</h1>
+<p>盒子已就绪，点下面按钮进入后台管理。</p>
+<a class="btn" href="/">进入后台管理</a>
+</div></body></html>`
+	io.WriteString(w, page)
+}
 
 func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" && r.URL.Path != "/index.html" {
