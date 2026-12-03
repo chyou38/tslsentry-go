@@ -2,9 +2,11 @@ package web
 
 import (
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -43,6 +45,20 @@ type spaceGuardState struct {
 	lastClean    time.Time
 	lastLevel    int
 	lastLogLevel int
+	freeBytes    int64
+	totalBytes   int64
+	reserveBytes int64
+	alertedLevel int
+	lastAlert    time.Time
+}
+
+// pubSpace 是给 HTTP 侧读的快照，原子读写，避免跟 1 秒一次的采样抢锁。
+type pubSpace struct {
+	level   atomic.Int64
+	free    atomic.Int64
+	total   atomic.Int64
+	reserve atomic.Int64
+	blocked atomic.Bool
 }
 
 func (s *Server) startSpaceGuard() {
@@ -76,6 +92,7 @@ func (s *Server) spaceGuardOnce() {
 		s.spaceGuard.readFailed = true
 		s.spaceGuard.blocked = true
 		s.spaceGuard.lastLevel = 0
+		s.pub.blocked.Store(true)
 		if s.spaceGuard.lastLogLevel != -1 {
 			log.Printf("空间护栏：无法确认外层剩余空间（%v），暂停可再生数据清理，不按 0 容量或旧值动作", err)
 			s.spaceGuard.lastLogLevel = -1
@@ -93,12 +110,16 @@ func (s *Server) spaceGuardOnce() {
 		reserve = spaceReserveMinBytes
 	}
 	level := guardLevel(free, reserve)
+	s.spaceGuard.freeBytes, s.spaceGuard.totalBytes, s.spaceGuard.reserveBytes = free, total, reserve
+	s.pubSet(level, free, total, reserve, false)
 
 	if level == 0 {
 		if s.spaceGuard.lastLevel != 0 {
 			log.Printf("空间护栏：外层回到安全水位 free=%dMB 预留线=%dMB", free>>20, reserve>>20)
+			s.pushSpaceAlert(fmt.Sprintf("【TSL哨兵云】外层空间已恢复：剩余 %dMB，已回到预留线 %dMB 之上", free>>20, reserve>>20))
 		}
 		s.spaceGuard.lastLevel, s.spaceGuard.lastLogLevel = 0, 0
+		s.spaceGuard.alertedLevel = 0
 		return
 	}
 
@@ -110,6 +131,15 @@ func (s *Server) spaceGuardOnce() {
 		log.Printf("空间护栏：外层接近耗尽 free=%dKB，仅告警，不改动镜像与 Gadget", free>>10)
 	}
 	s.spaceGuard.lastLevel = level
+
+	// 危急及以上推一次飞书，同一档位 6 小时内不重复。
+	if level >= 2 && s.spaceGuard.alertedLevel < level &&
+		time.Since(s.spaceGuard.lastAlert) > 6*time.Hour {
+		s.spaceGuard.alertedLevel = level
+		s.spaceGuard.lastAlert = time.Now()
+		text := fmt.Sprintf("【TSL哨兵云】外层数据区水位告警：剩余 %dMB / 共 %dMB，预留线 %dMB，档位 %d。已自动清理可再生缓存，车机写盘不受影响。", free>>20, total>>20, reserve>>20, level)
+		s.pushSpaceAlert(text)
+	}
 
 	// 同一档位按间隔清理，避免每秒遍历目录把 IO 抢走。
 	gap := spaceLevel1Gap
@@ -126,6 +156,40 @@ func (s *Server) spaceGuardOnce() {
 		log.Printf("空间护栏：清理可再生缓存 %d 项，释放 %dMB", cleaned, freed>>20)
 	}
 }
+
+// pushSpaceAlert 异步推送，网络慢也不能卡住 1 秒一次的护栏。
+func (s *Server) pushSpaceAlert(text string) {
+	go func() {
+		defer func() { _ = recover() }()
+		c := s.notifyLoad()
+		if v, ok := c["enabled"].(bool); !ok || !v {
+			return
+		}
+		if err := s.feishuSendText(text); err != nil {
+			log.Printf("空间告警推送失败: %v", err)
+		}
+	}()
+}
+
+func (s *Server) pubSet(level int, free, total, reserve int64, blocked bool) {
+	s.pub.level.Store(int64(level))
+	s.pub.free.Store(free)
+	s.pub.total.Store(total)
+	s.pub.reserve.Store(reserve)
+	s.pub.blocked.Store(blocked)
+}
+
+// spaceGuardSnapshot 供 /api/storage/status 与前端展示，不在采样路径加锁。
+func (s *Server) spaceGuardSnapshot() map[string]any {
+	return map[string]any{
+		"enabled": true, "level": s.pub.level.Load(), "blocked": s.pub.blocked.Load(),
+		"free_bytes": s.pub.free.Load(), "total_bytes": s.pub.total.Load(),
+		"reserve_bytes": s.pub.reserve.Load(),
+	}
+}
+
+// spaceLevel 给预合成这类重活看当前水位：>=1 就不要再抢 IO/VPU。
+func (s *Server) spaceLevel() int { return int(s.pub.level.Load()) }
 
 func maxInt64(a, b int64) int64 {
 	if a > b {

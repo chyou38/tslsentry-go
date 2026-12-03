@@ -46,7 +46,7 @@ import (
 var assets embed.FS
 
 // Version 由 -ldflags 注入；开发构建显示 dev。
-var Version = "3.2.327"
+var Version = "3.2.328"
 
 // captiveProbe 是手机/电脑连上盒子热点后，系统用来判断"这个 WiFi 要不要登录"的探测路径。
 // iOS 的 CNA、Android 的 generate_204、Windows 的 connecttest 都会打这些地址；
@@ -89,8 +89,9 @@ type Server struct {
 	wsMu      sync.Mutex
 	wsClients map[*wsClient]bool
 
-	// spaceGuard 只被空间护栏 goroutine读写，周期性采样外层 XFS 余量。
+	// spaceGuard 只被空间护栏 goroutine读写，pub 是给 HTTP 侧读的无锁快照。
 	spaceGuard spaceGuardState
+	pub        pubSpace
 }
 
 // New 组装服务；addr 只用于给 ffmpeg 生成镜像片段的本地 http 源。
@@ -1224,7 +1225,7 @@ func (s *Server) storageStatus(w http.ResponseWriter, r *http.Request) {
 		"udc": g.UDC, "state": g.State, "speed": g.Speed, "speed_text": g.SpeedText,
 		"max_text": g.MaxText, "otg_kind": "configfs", "lun_backed": g.LUNBacked,
 		"lun_name": g.LUNName, "host_connected": g.HostConnected, "attached": g.LUNBacked && g.UDC != "",
-		"guard": map[string]any{"enabled": true},
+		"guard": s.spaceGuardSnapshot(),
 		"img":   s.Cfg.ImgPath, "img_size": imgSize, "img_used": imgUsed, "img_configured": imgSize > 0,
 		"gadget_serial": g.Serial, "volume_serial": "",
 		"archive": s.Cfg.DataDir, "source": "", "disks": []any{},

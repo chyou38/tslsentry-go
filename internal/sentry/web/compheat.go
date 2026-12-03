@@ -33,6 +33,10 @@ func (s *Server) startCompositePreheat() {
 			if s.carWriting() {
 				continue
 			}
+			// 外层低水位时不再预合成：腾空间比预合成优先级高。
+			if s.spaceLevel() >= 1 {
+				continue
+			}
 			evs := s.Scanner.Events(false)
 			var pick []*clipsEventRef
 			for _, cat := range []string{"RecentClips", "SentryClips"} {
