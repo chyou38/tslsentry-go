@@ -6324,12 +6324,33 @@ async function otaApply() {
   const btn = document.getElementById('upd-go'), msg = document.getElementById('upd-msg');
   btn.disabled = true;
   msg.textContent = t('正在下载并校验新版本…');
+  const prog = document.getElementById('upd-prog'), bar = document.getElementById('upd-prog-bar'), ptxt = document.getElementById('upd-prog-txt');
+  prog.style.display = ''; bar.style.width = '0%'; ptxt.textContent = '准备下载…';
+  let pDone = 0, pT = Date.now();
+  const ptimer = setInterval(async () => {
+    try {
+      const p = await (await fetch('/api/ota/progress', { cache: 'no-store' })).json();
+      if (p.total > 0) {
+        const pc = Math.max(0, Math.min(100, Math.round(p.done * 100 / p.total)));
+        bar.style.width = pc + '%';
+        const now = Date.now(), dt = (now - pT) / 1000;
+        let sp = '';
+        if (dt > 0.4 && p.done >= pDone) { sp = ' · ' + Math.round((p.done - pDone) / 1024 / dt) + ' KB/s'; pDone = p.done; pT = now; }
+        ptxt.textContent = '下载中 ' + pc + '%（' + (p.done / 1048576).toFixed(1) + ' / ' + (p.total / 1048576).toFixed(1) + ' MB）' + sp;
+      } else if (p.stage === 'verifying') { ptxt.textContent = '校验 sha256…'; }
+      else if (p.stage === 'installing') { bar.style.width = '100%'; ptxt.textContent = '替换程序…'; }
+      else if (p.stage === 'restarting') { bar.style.width = '100%'; ptxt.textContent = '重启服务…'; }
+    } catch (e) {}
+  }, 600);
   try {
     const j = await (await fetch('/api/ota/apply', { method: 'POST' })).json();
+    clearInterval(ptimer);
     msg.textContent = j.msg;
-    if (!j.ok) { btn.disabled = false; return; }
+    if (!j.ok) { btn.disabled = false; prog.style.display = 'none'; return; }
+    bar.style.width = '100%'; ptxt.textContent = '重启服务…';
     otaWaitBack();
   } catch (e) {
+    clearInterval(ptimer);
     msg.textContent = t('升级失败') + ': ' + e;
     btn.disabled = false;
   }

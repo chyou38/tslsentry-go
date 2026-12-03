@@ -2,15 +2,15 @@
   "app": "TSL哨兵云",
   "component": "tesla-sentry-go",
   "channel": "beta",
-  "version": "3.2.323",
+  "version": "3.2.324",
   "date": "2026-12-03",
-  "binary_url": "https://github.com/chyou38/tslsentry-go/releases/download/v3.2.323-beta/tslsentryd-arm64",
-  "sha256": "edca625e82b7b84af4669b46571b20327e37266df6140c2a69b2a5ca7878ac15",
+  "binary_url": "https://github.com/chyou38/tslsentry-go/releases/download/v3.2.324-beta/tslsentryd-arm64",
+  "sha256": "1f430ca6c598a7e52a3697819942d9a27d81b98d2eecb9f461b4de5007a86206",
   "size": 9240738,
   "notes": [
-    "OTA 新增下载进度条：升级时实时显示百分比与已下载/总大小，不再盲等",
-    "修复手机端点击闪蓝框：样式缓存 bust+no-cache",
-    "设置新增老车模式：仅四路(前/后/左前翼/右前翼)，隐藏六路全景与B柱",
-    "修正摄像头命名：repeater=前翼、pillar=B柱；六路排序前翼置上排"
+    "OTA 下载进度条+实时速度(KB/s)，升级不再盲等",
+    "点击蓝框缓存修复",
+    "老车模式四路(前/后/左前翼/右前翼)",
+    "摄像头命名修正 repeater=前翼/pillar=B柱"
   ]
 }

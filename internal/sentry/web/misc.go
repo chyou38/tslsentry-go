@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -214,6 +215,11 @@ func (s *Server) otaApply(w http.ResponseWriter, r *http.Request) {
 		raw = "https://github.com/" + repo + "/releases/download/" + tag + "/tslsentryd-arm64"
 	}
 	sha := strings.ToLower(strings.TrimSpace(strVal(m["sha256"])))
+	var msize int64
+	if f, e := strconv.ParseFloat(strVal(m["size"]), 64); e == nil {
+		msize = int64(f)
+	}
+	otaProgSet("starting", 0, msize)
 	exe, err := os.Executable()
 	if err != nil {
 		writeJSON(w, 200, map[string]any{"ok": false, "msg": "取当前程序路径失败: " + err.Error()})
@@ -224,9 +230,11 @@ func (s *Server) otaApply(w http.ResponseWriter, r *http.Request) {
 	}
 	tmp, err := s.otaDownload(raw, sha, filepath.Dir(exe))
 	if err != nil {
+		otaProgSet("error", 0, 0)
 		writeJSON(w, 200, map[string]any{"ok": false, "msg": "下载或校验失败: " + err.Error()})
 		return
 	}
+	otaProgSet("installing", otaProgTotal(), otaProgTotal())
 	prev := exe + ".prev"
 	if data, e := os.ReadFile(exe); e == nil {
 		_ = os.WriteFile(prev, data, 0o755) // 留一份升级前副本，供回滚
@@ -242,6 +250,7 @@ func (s *Server) otaApply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "msg": "已替换为 v" + strVal(m["version"]) + "，服务重启中（约 5 秒）"})
+	otaProgSet("restarting", otaProgTotal(), otaProgTotal())
 	go s.otaRestart()
 }
 
@@ -351,6 +360,54 @@ func otaFetchOne(u, sha, dir string) (string, error) {
 	return otaFetchHdr(u, sha, dir, "")
 }
 
+// otaProg 记录当前 OTA 下载进度，供 /api/ota/progress 轮询，前端显示百分比进度条。
+var otaProg struct {
+	sync.Mutex
+	Stage string
+	Done  int64
+	Total int64
+}
+
+func otaProgSet(stage string, done, total int64) {
+	otaProg.Lock()
+	otaProg.Stage, otaProg.Done, otaProg.Total = stage, done, total
+	otaProg.Unlock()
+}
+
+func otaProgTotal() int64 {
+	otaProg.Lock()
+	defer otaProg.Unlock()
+	return otaProg.Total
+}
+
+// otaProgStartDownload 重置已下载字节；ContentLength 未知时保留清单给的总大小。
+func otaProgStartDownload(cl int64) {
+	otaProg.Lock()
+	otaProg.Stage, otaProg.Done = "downloading", 0
+	if cl > 0 {
+		otaProg.Total = cl
+	}
+	otaProg.Unlock()
+}
+
+type otaProgressReader struct{ r io.Reader }
+
+func (p *otaProgressReader) Read(b []byte) (int, error) {
+	n, err := p.r.Read(b)
+	if n > 0 {
+		otaProg.Lock()
+		otaProg.Done += int64(n)
+		otaProg.Unlock()
+	}
+	return n, err
+}
+
+func (s *Server) otaProgressAPI(w http.ResponseWriter, r *http.Request) {
+	otaProg.Lock()
+	defer otaProg.Unlock()
+	writeJSON(w, 200, map[string]any{"stage": otaProg.Stage, "done": otaProg.Done, "total": otaProg.Total})
+}
+
 func otaFetchHdr(u, sha, dir, accept string) (string, error) {
 	req, err := http.NewRequest(http.MethodGet, u, nil)
 	if err != nil {
@@ -374,13 +431,16 @@ func otaFetchHdr(u, sha, dir, accept string) (string, error) {
 		return "", err
 	}
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(resp.Body, 256<<20))
+	otaProgStartDownload(resp.ContentLength)
+	n, err := io.Copy(io.MultiWriter(f, h), &otaProgressReader{r: io.LimitReader(resp.Body, 256<<20)})
 	if err != nil {
+		otaProgSet("error", 0, 0)
 		_ = f.Close()
 		_ = os.Remove(f.Name())
 		return "", err
 	}
 	_ = f.Close()
+	otaProgSet("verifying", n, otaProgTotal())
 	if n < 1<<20 {
 		_ = os.Remove(f.Name())
 		return "", fmt.Errorf("文件过小（%d 字节）", n)
