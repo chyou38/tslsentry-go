@@ -714,6 +714,12 @@
       <button class="mini primary" id="upd-go" onclick="otaApply()" disabled>立即升级</button>
     </div>
     <div class="hint" id="upd-msg"></div>
+    <div id="upd-prog" style="display:none;margin:6px 0">
+      <div style="height:6px;background:#2a2f3a;border-radius:3px;overflow:hidden">
+        <div id="upd-prog-bar" style="height:100%;width:0%;background:#3b82f6;transition:width .3s"></div>
+      </div>
+      <div class="hint" id="upd-prog-txt" style="margin-top:2px"></div>
+    </div>
     <div class="updbtns"><button class="mini" id="upd-rb" onclick="otaRollback()" style="display:none">↩ 回滚到上一版本</button></div>
     <div class="hint">从 GitHub 及镜像拉取最新程序并重启服务（约 5 秒）；配置、录像、登录信息不受影响。</div>
   </div>
