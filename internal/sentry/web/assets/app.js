@@ -5451,6 +5451,7 @@ function stab(which) {
   if (storageTimer) { clearInterval(storageTimer); storageTimer = null; }
   if (which === 'settings') {
     topstatUI();
+    loadDriveLock();
     logShipLoad();
     dbgLoad();
     applyStyle(savedStyle());
@@ -7388,7 +7389,7 @@ async function loadDriveLock() {
     setcb('ramp-on', !!j.ramp);
     setcb('comppreheat-on', j.comp_preheat !== false);
     const vc = j.video_codec === 'hevc' ? 'hevc' : 'h264';
-    document.querySelectorAll('input[name=vidcodec]').forEach(el => { el.checked = el.value === vc; });
+    document.querySelectorAll('input[name=vidcodec],input[name=vidcodec2]').forEach(el => { el.checked = el.value === vc; });
     const cores = (j.cpu_cores || '0-3');
     const has = cores === '0-3' ? ['0','1','2','3'] : cores.split(',');
     document.querySelectorAll('.cpu-core').forEach(cb => cb.checked = has.includes(cb.value));
@@ -7404,6 +7405,15 @@ async function loadDriveLock() {
       else { st.className = 'ust-pill ok'; st.textContent = '行车锁开启 · 车机空闲'; }
     }
   } catch (e) {}
+}
+async function saveVideoCodec(v) {
+  const codec = v === 'hevc' ? 'hevc' : 'h264';
+  try {
+    const j = await (await fetch('/api/drive_lock', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({video_codec: codec})})).json();
+    if (!j || !j.ok) { toast('❌ 视频编码保存失败'); return; }
+    toast(codec === 'hevc' ? '✅ 已切换 H.265（新合成/导出生效）' : '✅ 已切换 H.264');
+    loadDriveLock();
+  } catch (e) { toast('❌ 视频编码保存失败'); }
 }
 async function savePerfLimits() {
   const cores = [...document.querySelectorAll('.cpu-core:checked')].map(x => x.value);

@@ -380,6 +380,12 @@
     </div>
     <div id="drivelock-panel" class="pwwrap" style="margin-bottom:10px">
       <div class="arc-clean-head"><b>车机U盘 / 性能开关</b><span class="ust-pill" id="drivelock-state">…</span></div>
+      <div class="dlk" style="flex-wrap:wrap;gap:14px">
+        <span>视频编码：</span>
+        <label><input type="radio" name="vidcodec" value="h264" onchange="saveVideoCodec(this.value)"> H.264（兼容优先）</label>
+        <label><input type="radio" name="vidcodec" value="hevc" onchange="saveVideoCodec(this.value)"> H.265（省空间）</label>
+      </div>
+      <div class="hint">播放合成、后台预热、导出/缝合/分享统一使用该编码。H.265 同画质约省 30-40% 空间，但浏览器/车机需支持 HEVC 硬解；老设备建议保持 H.264。</div>
       <label class="dlk"><input id="drivelock-on" type="checkbox" onchange="saveDriveLock()"><span>行车中锁定虚拟U盘</span></label>
       <div class="hint">只限制「连接/挂载」虚拟U盘：在线读取、回放、预览始终可用，停车自动解锁。</div>
       <label class="dlk" style="border-top:1px solid var(--line2);padding-top:10px"><input id="archpace-on" type="checkbox" onchange="saveArchivePace()"><span>车机写入时限速缓存（独立开关）</span></label>
@@ -403,12 +409,6 @@
       </div>
       <label class="dlk"><input id="ramp-on" type="checkbox" onchange="savePerfLimits()"><span>启动爬坡（前 60 秒 1 路 / 60-120 秒 2 路）</span></label>
       <label class="dlk"><input id="comppreheat-on" type="checkbox" onchange="savePerfLimits()"><span>后台合成预热</span></label>
-      <div class="dlk" style="flex-wrap:wrap;gap:14px;border-top:1px solid var(--line2);padding-top:10px">
-        <span>视频编码：</span>
-        <label><input type="radio" name="vidcodec" value="h264" onchange="savePerfLimits()"> H.264（兼容优先）</label>
-        <label><input type="radio" name="vidcodec" value="hevc" onchange="savePerfLimits()"> H.265（省空间）</label>
-      </div>
-      <div class="hint">播放合成、后台预热、导出/缝合/分享统一使用该编码。H.265 同画质约省 30-40% 空间，但浏览器/车机需支持 HEVC 硬解；老设备建议保持 H.264。</div>
       <div style="text-align:right;margin-top:8px"><button class="storage-btn" onclick="savePerfLimits()">保存性能设置</button></div>
     </div>
     <div id="storage-panel" class="storage-card">
@@ -595,6 +595,13 @@
     <div class="updbtns" style="margin-top:16px"><button class="mini logout" onclick="doLogout()">退出登录</button></div>
   </div>
   <div id="tab-opt" style="display:none">
+    <div class="stabsec sep">性能开关 · 视频编码</div>
+    <div class="dlk" style="flex-wrap:wrap;gap:14px">
+      <span>视频编码：</span>
+      <label><input type="radio" name="vidcodec2" value="h264" onchange="saveVideoCodec(this.value)"> H.264（兼容优先）</label>
+      <label><input type="radio" name="vidcodec2" value="hevc" onchange="saveVideoCodec(this.value)"> H.265（省空间）</label>
+    </div>
+    <div class="hint">播放合成、后台预热、导出/缝合/分享统一使用该编码。H.265 同画质约省 30-40% 空间，但浏览器/车机需支持 HEVC 硬解；老设备建议保持 H.264。</div>
     <div class="stabsec sep">个性化系统优化</div>
     <label class="nrow"><span>实时日志回传（掉盘/重启取证）</span><input type="checkbox" id="lgship-on" onchange="logShipToggle(this.checked)"></label>
     <div class="hint">开启后盒子按设定间隔把运行日志推到你的服务器；服务器不在线也不影响车机写入，队列有上限。</div>
@@ -829,4 +836,4 @@
 </div>
 
 
-<script src="/s.js"></script></body></html>
+<script src="/s.js?v=__APP_VER__"></script></body></html>

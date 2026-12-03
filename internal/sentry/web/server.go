@@ -47,7 +47,7 @@ import (
 var assets embed.FS
 
 // Version 由 -ldflags 注入；开发构建显示 dev。
-var Version = "3.2.334"
+var Version = "3.2.335"
 
 // captiveProbe 是手机/电脑连上盒子热点后，系统用来判断"这个 WiFi 要不要登录"的探测路径。
 // iOS 的 CNA、Android 的 generate_204、Windows 的 connecttest 都会打这些地址；
@@ -511,7 +511,7 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 		html = strings.Replace(html, `<html lang="zh">`, `<html lang="zh" data-style="`+st.UIStyle+`">`, 1)
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
 	_, _ = io.WriteString(w, html)
 }
 
@@ -522,7 +522,7 @@ func (s *Server) asset(w http.ResponseWriter, r *http.Request, name, ctype strin
 		return
 	}
 	w.Header().Set("Content-Type", ctype)
-	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
 	http.ServeContent(w, r, filepath.Base(name), time.Time{}, strings.NewReader(string(data)))
 }
 
@@ -540,7 +540,7 @@ func (s *Server) js(w http.ResponseWriter, r *http.Request) {
 	js = strings.ReplaceAll(js, "__CAT_NAMES__", string(cats))
 	js = strings.ReplaceAll(js, "__PREVIEW_SEC__", strconv.Itoa(st.PreviewSec))
 	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
 	_, _ = io.WriteString(w, js)
 }
 
@@ -552,7 +552,7 @@ func (s *Server) sw(w http.ResponseWriter, r *http.Request) {
 	}
 	js := strings.ReplaceAll(string(body), "__APP_VER__", Version)
 	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
 	_, _ = io.WriteString(w, js)
 }
 
