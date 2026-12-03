@@ -46,7 +46,7 @@ import (
 var assets embed.FS
 
 // Version 由 -ldflags 注入；开发构建显示 dev。
-var Version = "3.2.315"
+var Version = "3.2.316"
 
 // captiveProbe 是手机/电脑连上盒子热点后，系统用来判断"这个 WiFi 要不要登录"的探测路径。
 // iOS 的 CNA、Android 的 generate_204、Windows 的 connecttest 都会打这些地址；
@@ -241,6 +241,10 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 		s.usbAttach(w, r)
 	case path == "/api/usb/detach" && r.Method == http.MethodPost:
 		s.usbDetach(w, r)
+	case path == "/api/usbnet" && r.Method == http.MethodPost:
+		s.usbNetSet(w, r)
+	case path == "/api/usbnet":
+		s.usbNetGet(w, r)
 	case path == "/api/net_kind":
 		writeJSON(w, 200, s.netKind(r))
 	case path == "/api/net":

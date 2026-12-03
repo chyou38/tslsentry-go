@@ -5354,7 +5354,7 @@ function stab(which) {
     otaCheck(false); autoLoad();
   }
   if (which === 'doctor') { if (!doctorLoaded) doctorHistoryLoad(); }
-  if (which === 'net') { netLoad(); netTimer = setInterval(netTick, 5000); }
+  if (which === 'net') { netLoad(); usbNetLoad(); netTimer = setInterval(netTick, 5000); }
   if (which === 'notify') ntLoad();
   if (which === 'app') appLoad();
   if (which === 'auth') { pwLoad(); refreshBrand(); }
@@ -5591,9 +5591,33 @@ async function netLoad() {
     netWMode();
     netLive(j);
     netErr('');
+    usbNetLoad();
   } catch (e) {
     netErr('应用失败');
   }
+}
+/* USB 网络开关: 开=复合设备带 RNDIS 网卡(电脑直连 10.10.10.2), 关=纯车机U盘 */
+async function usbNetLoad() {
+  try {
+    const j = await (await fetch('/api/usbnet', {cache: 'no-store'})).json();
+    const el = document.getElementById('net-usb-live');
+    const sel = document.getElementById('net-usb-enable');
+    if (sel) sel.value = j.enabled ? '1' : '0';
+    if (el) el.textContent = (j.enabled ? t('已开启') : t('已关闭')) +
+      ' · ' + (j.active ? (j.active_fn || '').toUpperCase() + ' ' + t('运行中') : t('未运行')) +
+      ' · usb0 ' + (j.up ? 'UP' : 'DOWN') + ' · IP ' + (j.ipv4 || '--');
+  } catch (e) {}
+}
+async function netApplyUsb() {
+  const en = document.getElementById('net-usb-enable').value === '1';
+  if (!confirm(en ? '开启 USB 网络？USB 会短暂重枚举一次，电脑侧将出现新网卡。' :
+    '关闭 USB 网络？只保留车机U盘，USB 会短暂重枚举一次。')) return;
+  toast('⏳ 正在切换 USB 网络…');
+  try {
+    const j = await netPost('/api/usbnet', {enable: en});
+    toast(j.ok ? ('✅ ' + (j.msg || '已切换')) : ('❌ ' + (j.msg || '切换失败')));
+  } catch (e) { toast('❌ 请求失败'); }
+  usbNetLoad();
 }
 function fsz(n) { n = +n || 0; return n >= 1073741824 ? (n / 1073741824).toFixed(1) + 'GB' : Math.round(n / 1048576) + 'MB'; }
 function fmtRate(b) { b = +b || 0; return b >= 1048576 ? (b / 1048576).toFixed(1) + 'MB/s' : (b / 1024).toFixed(1) + 'KB/s'; }

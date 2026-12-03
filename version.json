@@ -1,12 +1,13 @@
 {
-  "version": "3.2.315",
+  "version": "3.2.316",
   "channel": "beta",
-  "sha256": "23509b5d0780db64df3cf213855ae171aca08a7b4d890eea1953c4421c8a15a7",
+  "sha256": "fc8a717e22e0b06655e766cd97abab3b352294820937af621b196b84e5782d72",
   "size": 9240738,
   "date": "2026-12-03",
-  "binary_url": "https://gh-proxy.com/https://github.com/chyou38/tslsentry-go/releases/download/v3.2.315-beta/tslsentryd-arm64",
+  "binary_url": "https://gh-proxy.com/https://github.com/chyou38/tslsentry-go/releases/download/v3.2.316-beta/tslsentryd-arm64",
   "notes": [
-    "OTA 下载失败修复：国内直连 github.com 常超时，下载改为直连失败后自动切换 gh-proxy / ghfast / ghproxy 加速镜像，更新源清单同样增加镜像兜底",
-    "手机联网探测地址(/redirect、/generate_204、/hotspot-detect 等)返回可进后台的欢迎页，登录后不再跳回探测地址，未知页面统一回首页"
+    "USB 网络加回：设置-网络设置新增「USB 网络」开关，开启后 USB 直连电脑多出 RNDIS 网卡(盒子 10.10.10.2，电脑自动获取 10.10.10.x)，关闭则只保留车机U盘；车机写入时自动拒绝切换",
+    "OTA 下载镜像兜底：直连 github.com 失败自动切 gh-proxy/ghfast/ghproxy",
+    "联网探测地址返回欢迎页，登录后不再跳回探测地址，未知页面统一回首页"
   ]
 }
