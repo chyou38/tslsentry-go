@@ -46,7 +46,7 @@ import (
 var assets embed.FS
 
 // Version 由 -ldflags 注入；开发构建显示 dev。
-var Version = "3.2.330"
+var Version = "3.2.331"
 
 // captiveProbe 是手机/电脑连上盒子热点后，系统用来判断"这个 WiFi 要不要登录"的探测路径。
 // iOS 的 CNA、Android 的 generate_204、Windows 的 connecttest 都会打这些地址；
@@ -117,6 +117,9 @@ func New(cfg sentryconfig.Config, addr string) *Server {
 	go s.applyBootWiFi()
 	s.Comp = media.NewComposite(cfg.CellWidth, cfg.FFmpeg, cfg.FFprobe, cfg.VPUFFmpeg,
 		cfg.CompCacheDir, cfg.CompEvDir, cfg.CompPartDir)
+	// 3.2.331：抽帧缩略图也走 VPU 硬解（探测失败自动退回软解）。
+	s.Thumbs.HWBin = cfg.VPUFFmpeg
+	s.Thumbs.HWOK = s.Comp.HW
 	s.startIndexer()
 	s.startSpaceGuard()
 	s.startCompositePreheat()

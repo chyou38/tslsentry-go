@@ -2,19 +2,14 @@
   "app": "TSL哨兵云",
   "component": "tesla-sentry-go",
   "channel": "beta",
-  "version": "3.2.330",
+  "version": "3.2.331",
   "date": "2026-12-03",
-  "binary_url": "https://github.com/chyou38/tslsentry-go/releases/download/v3.2.328-beta/tslsentryd-arm64",
-  "sha256": "006f8c794918f134cf801734ac7afc7ff5d373c8996062ab9c375d0ceb20e828",
+  "binary_url": "https://github.com/chyou38/tslsentry-go/releases/download/v3.2.331-beta/tslsentryd-arm64",
+  "sha256": "1a8a55ac396b0c1ffc107c1424d849cafeaa09b43a36db9e89264e1a0fbe183e",
   "size": 9371810,
   "notes": [
-    "修复日志回传队列：成功才出队，消除重复补发与积压不降",
-    "个性化系统优化：设置页新增实时日志回传（SSE + 回传队列 + 收集端）",
-    "空间护栏补冗余：临界/严重水位推飞书告警（同档位 6 小时去重），恢复时补一条恢复通知",
-    "空间护栏状态接入 /api/storage/status.guard（档位/剩余/总量/预留线/采样失败），原子快照无锁读取",
-    "低水位自动停预合成（不再和车机抢 VPU/IO）",
-    "新增 systemd 兜底：进程外的每分钟独立清理（tsf-space-fallback），服务挂了也生效",
-    "离线回收：开机 5 分钟窗口 + flock 防并发 + 挂载前 fsck.exfat -n 体检",
-    "新增每秒 XFS 空间护栏：只看外层剩余字节，8GiB/5% 预留线下自动清理可再生缓存（缩略图/派生/资源/合成/台阶），采样失败即 blocked 不按旧值决策"
+    "预热合成只预热每个行车会话的第一分钟：RecentClips 按分钟聚事件导致旧版每分钟起一次 ffmpeg，与车机写入抢同一块 USB 盘引发车机超时复位；现按 90s 连续性识别会话，后续分钟不再预热，点开播放按需合成",
+    "抽帧缩略图全面转 VPU 硬解（h264_rkmpp + hwdownload），作品库/作品封面两处单帧抽帧同步硬解，VPU 忙或异常自动退回软解",
+    "六路合成播放路径保持硬解硬编（h264_rkmpp + scale_rkrga），CPU 只承担 xstack 拼图"
   ]
 }

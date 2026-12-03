@@ -18,7 +18,10 @@ import (
 type Thumbs struct {
 	Dir    string
 	FFmpeg string
-	sem    chan struct{}
+	// HWBin/HWOK：有 rkmpp 硬解时抽帧走 VPU，不再用 CPU 软解（3.2.331）。
+	HWBin string
+	HWOK  func() bool
+	sem   chan struct{}
 }
 
 func NewThumbs(dir, ffmpeg string, concurrency int) *Thumbs {
@@ -73,14 +76,32 @@ func (t *Thumbs) Get(local, remote, srcKey string, size, mtime int64, ss float64
 	}
 	tmp := tf.Name()
 	_ = tf.Close()
-	args := []string{"-hide_banner", "-loglevel", "error", "-y",
-		"-ss", strconv.FormatFloat(ss, 'f', 3, 64), "-i", src,
-		"-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "5", tmp}
-	cmd := exec.CommandContext(ctx, t.FFmpeg, args...)
-	if err := cmd.Run(); err != nil {
+	bin := t.FFmpeg
+	vf := "scale=480:-2"
+	var pre []string
+	hw := t.HWOK != nil && t.HWBin != "" && t.HWOK()
+	if hw {
+		bin = t.HWBin
+		pre = []string{"-hwaccel", "rkmpp", "-hwaccel_output_format", "drm_prime"}
+		vf = "hwdownload,format=nv12,scale=480:-2"
+	}
+	mkargs := func(pre []string, vf string) []string {
+		args := []string{"-hide_banner", "-loglevel", "error", "-y"}
+		args = append(args, pre...)
+		return append(args, "-ss", strconv.FormatFloat(ss, 'f', 3, 64), "-i", src,
+			"-frames:v", "1", "-vf", vf, "-q:v", "5", tmp)
+	}
+	cmd := exec.CommandContext(ctx, bin, mkargs(pre, vf)...)
+	runErr := cmd.Run()
+	if runErr != nil && hw {
+		// VPU 忙/异常时退回软解，保证缩略图总能出。
+		cmd = exec.CommandContext(ctx, t.FFmpeg, mkargs(nil, "scale=480:-2")...)
+		runErr = cmd.Run()
+	}
+	if runErr != nil {
 		_ = os.Remove(tmp)
 		_ = os.Remove(out)
-		return "", err
+		return "", runErr
 	}
 	st, err := os.Stat(tmp)
 	if err != nil || st.Size() == 0 {

@@ -33,6 +33,23 @@ import (
 	"golang.org/x/image/math/fixed"
 )
 
+// runFrameHW 单帧抽帧优先走 rkmpp 硬解（3.2.331），VPU 忙/异常时退回软解。
+// args 为原软解参数；硬解路径自动加 hwaccel 并在 -vf 前插 hwdownload。
+func (s *Server) runFrameHW(args []string) error {
+	if s.Comp != nil && s.Comp.HW() {
+		hw := append([]string{"-hwaccel", "rkmpp", "-hwaccel_output_format", "drm_prime"}, args...)
+		for i := 0; i+1 < len(hw); i++ {
+			if hw[i] == "-vf" {
+				hw[i+1] = "hwdownload,format=nv12," + hw[i+1]
+			}
+		}
+		if err := exec.Command(s.Comp.HWBin(), hw...).Run(); err == nil {
+			return nil
+		}
+	}
+	return exec.Command(s.Cfg.FFmpeg, args...).Run()
+}
+
 type exportJob struct {
 	ID    string
 	State string // running / done / error
@@ -259,9 +276,8 @@ func (s *Server) libThumb(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	cmd := exec.Command(s.Cfg.FFmpeg, "-y", "-ss", "1", "-i", p, "-frames:v", "1",
-		"-vf", "scale=480:-2", "-q:v", "3", tp)
-	if err := cmd.Run(); err != nil {
+	if err := s.runFrameHW([]string{"-y", "-ss", "1", "-i", p, "-frames:v", "1",
+		"-vf", "scale=480:-2", "-q:v", "3", tp}); err != nil {
 		writeJSON(w, 500, map[string]any{"ok": false, "msg": "缩略图生成失败"})
 		return
 	}
@@ -1765,9 +1781,8 @@ func (s *Server) stitchThumb(w http.ResponseWriter, r *http.Request) {
 	src := filepath.Join(s.Cfg.LibDir, f)
 	out := src + ".thumb.jpg"
 	if _, err := os.Stat(out); err != nil {
-		cmd := exec.Command(s.Cfg.FFmpeg, "-y", "-hide_banner", "-loglevel", "error", "-ss", "1", "-i", src,
-			"-frames:v", "1", "-vf", "scale=480:-2", out)
-		if err := cmd.Run(); err != nil {
+		if err := s.runFrameHW([]string{"-y", "-hide_banner", "-loglevel", "error", "-ss", "1", "-i", src,
+			"-frames:v", "1", "-vf", "scale=480:-2", out}); err != nil {
 			http.Error(w, "no thumb", 404)
 			return
 		}
