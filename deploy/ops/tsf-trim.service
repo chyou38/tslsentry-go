@@ -1,0 +1,15 @@
+[Unit]
+Description=TSL哨兵云 虚拟盘空间回收（车机离线窗口 TRIM）
+After=local-fs.target
+
+[Service]
+Type=oneshot
+Environment=TSF_IMG=/mnt/tsf-storage/images/teslacam.img
+Environment=TSF_TRIM_FREE_MIN_MB=60000
+Environment=TSF_TRIM_QUIET_SEC=120
+Environment=TSF_TRIM_COOLDOWN_SEC=21600
+ExecStart=/usr/local/bin/tsf-trim.sh
+Nice=19
+IOSchedulingClass=idle
+IOSchedulingPriority=7
+MemoryMax=64M

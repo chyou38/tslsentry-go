@@ -1,0 +1,11 @@
+[Unit]
+Description=TSL哨兵云 外层空间兜底清理（与进程内护栏互为备份）
+
+[Service]
+Type=oneshot
+Environment=TSF_CACHE_DIR=/mnt/tsf-storage/cache
+Environment=TSF_FALLBACK_GRACE_MIN=10
+ExecStart=/usr/local/bin/tsf-space-fallback.sh
+Nice=19
+IOSchedulingClass=idle
+MemoryMax=64M

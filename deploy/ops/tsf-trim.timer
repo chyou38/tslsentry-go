@@ -1,0 +1,11 @@
+[Unit]
+Description=每 30 分钟检查一次是否存在可安全回收的窗口
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=30min
+AccuracySec=60s
+Persistent=false
+
+[Install]
+WantedBy=timers.target
