@@ -203,6 +203,11 @@ func (s *Server) runVariant(job variantJob) {
 		}
 		time.Sleep(3 * time.Second)
 	}
+	/* 有播放/合成 ffmpeg 在跑时绝不插队转码, 否则两块硬编抢 VPU/CPU 会把播放卡死 */
+	if otherFFmpeg(0) > 0 {
+		log.Printf("variant postponed: playback active %s %s", job.fn, job.q)
+		return
+	}
 	_ = os.MkdirAll(s.variantDir(), 0o755)
 	mp4, metaPath := s.variantPaths(job.key)
 	tmp := mp4 + ".tmp"
@@ -216,17 +221,42 @@ func (s *Server) runVariant(job variantJob) {
 	}
 	args = append(args,
 		"-map", "0:v:0", "-map", "0:a?",
+		"-filter_threads", "1",
 		"-vf", fmt.Sprintf("scale=%d:-2", width),
-		"-threads", "2", "-c:v", "h264_rkmpp",
+		"-threads", "1", "-c:v", "h264_rkmpp",
 		"-b:v", variantBitrates[job.q], "-maxrate", variantBitrates[job.q], "-bufsize", "2M",
 		"-c:a", "aac", "-b:a", "96k",
 		"-movflags", "+faststart", "-f", "mp4", tmp,
 	)
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, s.Cfg.VPUFFmpeg, args...)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		log.Printf("variant transcode failed %s %s: %v %s", job.cat+"/"+job.name+"/"+job.fn, job.q, err, trimLog(out))
+	cmd := exec.CommandContext(ctx, "nice", append([]string{"-n", "19", s.Cfg.VPUFFmpeg}, args...)...)
+	if err := cmd.Start(); err != nil {
+		log.Printf("variant start failed %s: %v", job.fn, err)
+		return
+	}
+	/* 转码期间一旦有播放 ffmpeg 起来, 立刻让路(杀掉本任务, 下次轮询再补) */
+	done := make(chan struct{})
+	go func() {
+		t := time.NewTicker(2 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-t.C:
+				if n := otherFFmpeg(cmd.Process.Pid); n > 0 {
+					log.Printf("variant yield: playback started (%d ffmpeg) %s %s", n, job.fn, job.q)
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	err := cmd.Wait()
+	close(done)
+	if err != nil {
+		log.Printf("variant transcode failed %s %s: %v", job.cat+"/"+job.name+"/"+job.fn, job.q, err)
 		return
 	}
 	if st, err := os.Stat(tmp); err != nil || st.Size() == 0 {
@@ -385,4 +415,24 @@ func trimLog(b []byte) string {
 		s = s[len(s)-300:]
 	}
 	return s
+}
+
+// otherFFmpeg 统计除 exclude 外正在运行的 ffmpeg 进程数（播放/合成/转码）。
+func otherFFmpeg(exclude int) int {
+	ents, err := os.ReadDir("/proc")
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, e := range ents {
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil || pid == exclude {
+			continue
+		}
+		b, err := os.ReadFile("/proc/" + e.Name() + "/comm")
+		if err == nil && strings.TrimSpace(string(b)) == "ffmpeg" {
+			n++
+		}
+	}
+	return n
 }
