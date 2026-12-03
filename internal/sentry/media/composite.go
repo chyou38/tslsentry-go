@@ -21,6 +21,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/chyou38/tslsentry-go/internal/sentry/memguard"
 )
 
 // CompRequest 是一次合成请求；Paths 为本机可 seek 的绝对路径。
@@ -66,11 +68,11 @@ type Composite struct {
 	// 本地路径回退 os.Stat。用于缓存键，确保原片更新后缓存失效。
 	Stat func(path string) (size, mtime int64, ok bool)
 
-	hwOnce  sync.Once
-	hwOK    bool
+	hwOnce    sync.Once
+	hwOK      bool
 	protoOnce sync.Once
-	protoOK bool
-	slot   chan struct{}
+	protoOK   bool
+	slot      chan struct{}
 
 	mu   sync.Mutex
 	jobs map[string]*compJob
@@ -269,6 +271,9 @@ func (c *Composite) ensureJob(req CompRequest) *compJob {
 func (c *Composite) run(j *compJob) {
 	c.slot <- struct{}{}
 	defer func() { <-c.slot }()
+	// 播放/合成优先：转码任务看到这个标记会在 2 秒内让路，把内存腾出来。
+	memguard.BeginPlayback()
+	defer memguard.EndPlayback()
 	j.mu.Lock()
 	j.state = "running"
 	j.mu.Unlock()
@@ -286,6 +291,18 @@ func (c *Composite) run(j *compJob) {
 func (c *Composite) produce(j *compJob) error {
 	if st, err := os.Stat(j.out); err == nil && st.Size() > 1024 {
 		return nil
+	}
+	// 内存闸门：等转码让路、MemAvailable 回到安全线再启动合成，最多等 30 秒。
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		mb := memguard.AvailableMB()
+		if mb <= 0 || mb >= memguard.StartMinMB {
+			break
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("内存不足(%dMB)，已取消本次合成", mb)
+		}
+		time.Sleep(500 * time.Millisecond)
 	}
 	_ = os.MkdirAll(filepath.Dir(j.out), 0o755)
 	_ = os.MkdirAll(filepath.Dir(j.part), 0o755)

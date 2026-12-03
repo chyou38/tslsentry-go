@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/chyou38/tslsentry-go/internal/sentry/media"
+	"github.com/chyou38/tslsentry-go/internal/sentry/memguard"
 )
 
 /*
@@ -208,6 +209,11 @@ func (s *Server) runVariant(job variantJob) {
 		log.Printf("variant postponed: playback active %s %s", job.fn, job.q)
 		return
 	}
+	/* 内存闸门: 启动转码前留足余量, 防止和合成流一起把 2GB 内存吃干触发 OOM 重启 */
+	if mb := memguard.AvailableMB(); mb > 0 && mb < memguard.StartMinMB {
+		log.Printf("variant postponed: low memory %dMB %s %s", mb, job.fn, job.q)
+		return
+	}
 	_ = os.MkdirAll(s.variantDir(), 0o755)
 	mp4, metaPath := s.variantPaths(job.key)
 	tmp := mp4 + ".tmp"
@@ -247,6 +253,16 @@ func (s *Server) runVariant(job variantJob) {
 			case <-t.C:
 				if n := otherFFmpeg(cmd.Process.Pid); n > 0 {
 					log.Printf("variant yield: playback started (%d ffmpeg) %s %s", n, job.fn, job.q)
+					cancel()
+					return
+				}
+				if memguard.PlaybackActive() {
+					log.Printf("variant yield: playback active %s %s", job.fn, job.q)
+					cancel()
+					return
+				}
+				if mb := memguard.AvailableMB(); mb > 0 && mb < memguard.KeepMinMB {
+					log.Printf("variant yield: low memory %dMB %s %s", mb, job.fn, job.q)
 					cancel()
 					return
 				}
