@@ -390,7 +390,10 @@ func otaProgStartDownload(cl int64) {
 	otaProg.Unlock()
 }
 
-type otaProgressReader struct{ r io.Reader }
+type otaProgressReader struct {
+	r    io.Reader
+	idle *time.Timer
+}
 
 func (p *otaProgressReader) Read(b []byte) (int, error) {
 	n, err := p.r.Read(b)
@@ -398,6 +401,9 @@ func (p *otaProgressReader) Read(b []byte) (int, error) {
 		otaProg.Lock()
 		otaProg.Done += int64(n)
 		otaProg.Unlock()
+		if p.idle != nil {
+			p.idle.Reset(20 * time.Second)
+		}
 	}
 	return n, err
 }
@@ -432,7 +438,10 @@ func otaFetchHdr(u, sha, dir, accept string) (string, error) {
 	}
 	h := sha256.New()
 	otaProgStartDownload(resp.ContentLength)
-	n, err := io.Copy(io.MultiWriter(f, h), &otaProgressReader{r: io.LimitReader(resp.Body, 256<<20)})
+	// 空闲看门狗: 镜像卡死(20s 无字节)时主动断开换源, 避免进度条停住干等 150s。
+	idle := time.AfterFunc(20*time.Second, func() { _ = resp.Body.Close() })
+	defer idle.Stop()
+	n, err := io.Copy(io.MultiWriter(f, h), &otaProgressReader{r: io.LimitReader(resp.Body, 256<<20), idle: idle})
 	if err != nil {
 		otaProgSet("error", 0, 0)
 		_ = f.Close()
