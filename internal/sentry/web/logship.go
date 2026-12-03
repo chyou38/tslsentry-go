@@ -39,6 +39,7 @@ type logShip struct {
 	dropped int
 	lastOK  time.Time
 	lastErr string
+	pushing bool
 	subs    map[chan string]struct{}
 }
 
@@ -164,14 +165,22 @@ func (ls *logShip) pushLoop(s *Server) {
 // push 取一批积压日志发给收集端；ignoreEmpty=true 时即使没有日志也发一条心跳（测试用）。
 func (ls *logShip) push(s *Server, url, token string, ignoreEmpty bool) (int, error) {
 	ls.mu.Lock()
-	batch := ls.pend
-	if len(batch) > logBatchMax {
-		batch = batch[len(batch)-logBatchMax:]
+	if ls.pushing {
+		ls.mu.Unlock()
+		return 0, nil
 	}
-	batchCopy := append([]string(nil), batch...)
+	ls.pushing = true
+	n := len(ls.pend)
+	if n > logBatchMax {
+		n = logBatchMax
+	}
+	batchCopy := append([]string(nil), ls.pend[:n]...)
 	ls.mu.Unlock()
 
 	if len(batchCopy) == 0 && !ignoreEmpty {
+		ls.mu.Lock()
+		ls.pushing = false
+		ls.mu.Unlock()
 		return 0, nil
 	}
 	payload := map[string]any{
@@ -209,6 +218,8 @@ func (ls *logShip) push(s *Server, url, token string, ignoreEmpty bool) (int, er
 func (ls *logShip) fail(err error) {
 	ls.mu.Lock()
 	ls.lastErr = err.Error()
+	// 失败不丢行：下一次从队首重新补发。
+	ls.pushing = false
 	ls.mu.Unlock()
 }
 
@@ -217,6 +228,11 @@ func (ls *logShip) ok(n int) {
 	ls.lastOK = time.Now()
 	ls.lastErr = ""
 	ls.pushed += n
+	if n > len(ls.pend) {
+		n = len(ls.pend)
+	}
+	ls.pend = ls.pend[n:]
+	ls.pushing = false
 	ls.mu.Unlock()
 }
 
