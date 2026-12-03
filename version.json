@@ -4,7 +4,7 @@
   "channel": "beta",
   "version": "3.2.331",
   "date": "2026-12-03",
-  "binary_url": "https://github.com/chyou38/tslsentry-go/releases/download/v3.2.331-beta/tslsentryd-arm64",
+  "binary_url": "https://raw.githubusercontent.com/chyou38/tslsentry-go/beta/bin/tslsentryd-arm64",
   "sha256": "1a8a55ac396b0c1ffc107c1424d849cafeaa09b43a36db9e89264e1a0fbe183e",
   "size": 9371810,
   "notes": [
