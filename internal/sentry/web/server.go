@@ -47,7 +47,7 @@ import (
 var assets embed.FS
 
 // Version 由 -ldflags 注入；开发构建显示 dev。
-var Version = "3.2.337"
+var Version = "3.2.340"
 
 // captiveProbe 是手机/电脑连上盒子热点后，系统用来判断"这个 WiFi 要不要登录"的探测路径。
 // iOS 的 CNA、Android 的 generate_204、Windows 的 connecttest 都会打这些地址；
@@ -349,10 +349,12 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 		s.doctor(w, r)
 	case path == "/api/auth/info":
 		writeJSON(w, 200, map[string]any{"user": s.auth.user, "on": s.auth.on})
-	case path == "/api/playback/beat" || path == "/api/playback/lookahead" || path == "/api/playback/leave" || path == "/api/kick":
+	case path == "/api/playback/beat" || path == "/api/playback/lookahead" || path == "/api/playback/leave":
 		writeJSON(w, 200, map[string]any{"ok": true})
+	case path == "/api/kick":
+		s.kickVariants(w, r)
 	case path == "/api/variant_state":
-		writeJSON(w, 200, map[string]any{"ok": true, "ready": false, "q": "orig"})
+		s.variantState(w, r)
 	case path == "/api/amap/key" && r.Method == http.MethodPost:
 		s.amapKey(w, r)
 	case path == "/api/open/prefs" && r.Method == http.MethodPost:
@@ -602,7 +604,16 @@ func (s *Server) serveMedia(w http.ResponseWriter, r *http.Request, rel string) 
 		http.NotFound(w, r)
 		return
 	}
-	_ = cat
+	/* 非原画档位: 有派生档直接吃派生档, 没有就回原画并排队后台转码 */
+	if q := normVariantQ(r.URL.Query().Get("q")); q != "" {
+		preview := 0
+		if p, _ := strconv.Atoi(r.URL.Query().Get("preview")); p > 0 && p <= 120 {
+			preview = p
+		}
+		if s.serveVariantIfReady(w, r, cat, name, fn, q, preview) {
+			return
+		}
+	}
 	local, imgRel := s.resolve(cat, name, fn)
 	if local != "" {
 		_ = media.ServeLocal(w, r, local, "video/mp4")
@@ -994,7 +1005,7 @@ func (s *Server) settingsAPI(w http.ResponseWriter, r *http.Request) {
 			"archive_interval_min":  st.ArchiveIntervalMin,
 			"prewarm_resume_min":    st.PrewarmResumeMin, "prewarm_qs": st.PrewarmQs,
 			"play_unlimited": st.PlayUnlimited, "drive_lock": st.DriveLock,
-			"video_codec": normCodec(st.VideoCodec),
+			"video_codec":  normCodec(st.VideoCodec),
 			"auto_checked": 0, "auto_msg": "",
 		})
 	case http.MethodPost:

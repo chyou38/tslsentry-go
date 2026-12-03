@@ -364,12 +364,20 @@ function attachDbg(cell, vid) {
     let drop = '—';
     try { if (vid.getVideoPlaybackQuality) drop = vid.getVideoPlaybackQuality().droppedVideoFrames; } catch (e) {}
     const w = vid.videoWidth || 0, h = vid.videoHeight || 0;
-    const actual = !w ? '—' : (Math.abs(w - 480) <= 6 ? '360p'
-                    : Math.abs(w - 640) <= 10 ? '480p'
-                    : Math.abs(w - 960) <= 14 ? '720p' : '原画');
+    /* 总览格按 ovQ 显示所选档; 播放页按 effQ。实际档按服务端真实宽度判定:
+       360p=640宽, 480p=854宽, 720p=1280宽, 1080p=1920宽; 合成画布固定 1440 宽 */
+    const qsel = cell.classList.contains('ovcell') ? ovQ : effQ();
+    let actual;
+    if (vid._composite || cell._composite) actual = '合成';
+    else if (!w) actual = '—';
+    else if (Math.abs(w - 640) <= 12) actual = '360p';
+    else if (Math.abs(w - 854) <= 14) actual = '480p';
+    else if (Math.abs(w - 1280) <= 16) actual = '720p';
+    else if (Math.abs(w - 1920) <= 18) actual = '1080p';
+    else actual = '原画';
     const dur = isFinite(vid.duration) && vid.duration ? Math.round(vid.duration) : '—';
     const net = netSpeed ? ('实测' + netSpeed.toFixed(1) + 'Mbps') : '测速中…';
-    dbg.textContent = '选' + qName(effQ()) + ' · 实际' + actual + ' ' + (w ? w + '×' + h : '—') + ' · ' + fps + 'fps · 缓冲' + buf.toFixed(1) + 's';
+    dbg.textContent = '选' + qName(qsel) + ' · 实际' + actual + ' ' + (w ? w + '×' + h : '—') + ' · ' + fps + 'fps · 缓冲' + buf.toFixed(1) + 's';
     dbg.appendChild(document.createElement('br'));
     dbg.appendChild(document.createTextNode('丢帧' + drop + ' · ' + Math.round(vid.currentTime) + '/' + dur + 's · ' + netKind() + ' · ' + net));
   };
@@ -1712,6 +1720,36 @@ function ovSetQuality(q, opts) {
   });
   try { if (!vs.some(v => v._composite)) fetch('/api/kick', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ paths: vs.map(v => v._base), q: q }) }).catch(() => {}); } catch (e) {}
+  ovWatchVariants(gen, q);
+}
+/* 总览换了非原画档: 派生档转好后原地热切, 不靠 duration 猜(原画也是 60 秒) */
+function ovWatchVariants(gen, q) {
+  const vs = ovVids().filter(v => !v._composite && v._base);
+  if (!vs.length || q === 'orig') return;
+  let tries = 0;
+  const tick = () => {
+    if (gen !== ovGen || ovQ !== q) return;
+    if (++tries > 150) return;
+    const live = vs.filter(v => v.isConnected);
+    if (!live.length) return;
+    fetch('/api/variant_state?u=' + encodeURIComponent(live[0]._base) + '&q=' + encodeURIComponent(q), {cache: 'no-store'})
+      .then(r => r.json()).then(d => {
+        if (gen !== ovGen || ovQ !== q) return;
+        if (!(d && d.ok && d.full)) { setTimeout(tick, 2000); return; }
+        live.forEach(v => {
+          if (!v.isConnected) return;
+          const at = v.currentTime || 0, playing = !v.paused;
+          v._qswapped = true;
+          v.src = v._base + (v._base.indexOf('?') >= 0 ? '&' : '?') + 'q=' + q + '&hot=1&t=' + Date.now();
+          v.addEventListener('loadedmetadata', () => {
+            try { v.currentTime = Math.min(at, Math.max(0, (v.duration || 0) - 0.3)); } catch (e) {}
+            if (playing) v.play().catch(() => {});
+          }, { once: true });
+        });
+        ovBadge(ovQLabel(q) + ' 已就绪');
+      }).catch(() => setTimeout(tick, 2000));
+  };
+  setTimeout(tick, 2500);
 }
 function ovCycleQ() {
   const vs = ovVids();
@@ -5144,7 +5182,7 @@ function waitFullQ(vid, qAt) {
   let tries = 0;
   const go = () => {
     if (!vid.isConnected || curQ !== qAt || vid._preview) { vid._waitFullQ = ''; return; }
-    if (++tries > 40) { vid._waitFullQ = ''; return; }  // 最多等 60 秒, 之后保持现状
+    if (++tries > 120) { vid._waitFullQ = ''; return; }  // 最多等 3 分钟(盒子转码约 1 分钟)
     variantStateOf(vid, (d) => {
       if (!vid.isConnected || curQ !== qAt || vid._preview) { vid._waitFullQ = ''; return; }
       if (!(d && d.ok && d.full)) { setTimeout(go, 1500); return; }
