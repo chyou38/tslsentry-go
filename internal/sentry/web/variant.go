@@ -166,12 +166,22 @@ func (s *Server) serveVariantIfReady(w http.ResponseWriter, r *http.Request, cat
 	if !ok {
 		return false
 	}
-	/* 只维护完整档: 预览请求也走完整档(就绪就秒切), 避免同一路重复转两份 */
+	/* 完整档优先: 已转好就直接给完整档(可拖进度) */
 	key := variantKey(id, size, mtime, q, 0)
 	if _, ok := s.variantReady(key); ok {
 		mp4, _ := s.variantPaths(key)
 		_ = media.ServeLocal(w, r, mp4, "video/mp4")
 		return true
+	}
+	/* 14 秒预览: 先把开头转出来马上能看, 完整档排在其后, 转好由前端原址热切 */
+	if preview > 0 {
+		pkey := variantKey(id, size, mtime, q, preview)
+		if _, ok := s.variantReady(pkey); ok {
+			mp4, _ := s.variantPaths(pkey)
+			_ = media.ServeLocal(w, r, mp4, "video/mp4")
+			return true
+		}
+		s.ensureVariant(cat, name, fn, q, preview, pkey)
 	}
 	s.ensureVariant(cat, name, fn, q, 0, key)
 	return false
@@ -353,12 +363,20 @@ func (s *Server) variantState(w http.ResponseWriter, r *http.Request) {
 	}
 	key := variantKey(id, size, mtime, q, 0)
 	m, ready := s.variantReady(key)
-	if !ready {
-		s.ensureVariant(cat, name, fn, q, 0, key)
-		writeJSON(w, 200, map[string]any{"ok": true, "full": false, "q": q, "w": variantWidths[q]})
+	if ready {
+		writeJSON(w, 200, map[string]any{"ok": true, "full": true, "q": q, "w": m.W, "h": m.H, "preview": 0})
 		return
 	}
-	writeJSON(w, 200, map[string]any{"ok": true, "full": true, "q": q, "w": m.W, "h": m.H})
+	pv := 0
+	if pkey := variantKey(id, size, mtime, q, 14); pkey != key {
+		if _, ok := s.variantReady(pkey); ok {
+			pv = 14
+		} else {
+			s.ensureVariant(cat, name, fn, q, 14, pkey)
+		}
+	}
+	s.ensureVariant(cat, name, fn, q, 0, key)
+	writeJSON(w, 200, map[string]any{"ok": true, "full": false, "q": q, "w": variantWidths[q], "preview": pv})
 }
 
 func trimLog(b []byte) string {
