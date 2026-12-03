@@ -47,7 +47,7 @@ import (
 var assets embed.FS
 
 // Version 由 -ldflags 注入；开发构建显示 dev。
-var Version = "3.2.332"
+var Version = "3.2.333"
 
 // captiveProbe 是手机/电脑连上盒子热点后，系统用来判断"这个 WiFi 要不要登录"的探测路径。
 // iOS 的 CNA、Android 的 generate_204、Windows 的 connecttest 都会打这些地址；
@@ -1484,17 +1484,20 @@ func clientIP(r *http.Request) string {
 
 // ---------- 工具 ----------
 
-// mediaInput 返回供 ffmpeg/ffprobe 合成的可 seek 本地输入（3.2.332 免拷贝到数据盘）：
-// 已有本地缓存直接用；否则把镜像原片暂存到 tmpfs（RAM）再交给硬件 ffmpeg。
-// 硬件 ffmpeg 定制构建仅支持 file/pipe 协议、无 http，无法吃回环 URL，故用 RAM 暂存
-// 替代数据盘 stage——写入只落内存，数据盘零二次写，避开与车机写入抢盘引发复位。
+// mediaInput 返回供 ffmpeg/ffprobe 合成的输入：
+//  1. 本地已有缓存 → 直接用；
+//  2. 定制 ffmpeg 带 http 协议（3.2.333 全功能构建）→ 直接喂回环 /media URL，
+//     serveMedia 支持 Range，镜像裸流边读边解，数据盘与 tmpfs 都不落副本（真零拷贝）；
+//  3. 老 file/pipe 版 ffmpeg → 退回 RAM(tmpfs) 暂存，绝不写数据盘。
 func (s *Server) mediaInput(mediaPath string) (string, error) {
 	cat, name, fn, ok := parseMediaURL(mediaPath)
 	if !ok {
 		return "", fmt.Errorf("bad path")
 	}
-	if local, _ := s.resolve(cat, name, fn); local != "" {
+	if local, imgRel := s.resolve(cat, name, fn); local != "" {
 		return local, nil
+	} else if imgRel != "" && s.selfBase != "" && s.Comp != nil && s.Comp.ProtoOK() {
+		return s.selfBase + "/media/" + cat + "/" + name + "/" + fn, nil
 	}
 	dir := s.ramStageDir()
 	p, err := s.materializeTo(dir, mediaPath)

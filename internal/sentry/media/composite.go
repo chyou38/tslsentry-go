@@ -62,8 +62,10 @@ type Composite struct {
 	// 本地路径回退 os.Stat。用于缓存键，确保原片更新后缓存失效。
 	Stat func(path string) (size, mtime int64, ok bool)
 
-	hwOnce sync.Once
-	hwOK   bool
+	hwOnce  sync.Once
+	hwOK    bool
+	protoOnce sync.Once
+	protoOK bool
 	slot   chan struct{}
 
 	mu   sync.Mutex
@@ -111,6 +113,29 @@ func (c *Composite) hwAvailable() bool {
 		c.hwOK = true
 	})
 	return c.hwOK
+}
+
+// ProtoOK 探测定制 ffmpeg 是否带 http 协议（3.2.333 起为全功能构建）。
+// 带 http 时合成可直接吃回环 /media 地址，镜像裸流直读，数据盘与 tmpfs 均零副本。
+func (c *Composite) ProtoOK() bool {
+	c.protoOnce.Do(func() {
+		if c.VPUFFmpeg == "" {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, c.VPUFFmpeg, "-hide_banner", "-protocols").Output()
+		if err != nil {
+			return
+		}
+		for _, ln := range strings.Split(string(out), "\n") {
+			if strings.TrimSpace(ln) == "http" {
+				c.protoOK = true
+				return
+			}
+		}
+	})
+	return c.protoOK
 }
 
 // CacheKey 与 Python 版同口径（v4）：路径排序 + size/mtime + 路数 + 末尾秒数。
