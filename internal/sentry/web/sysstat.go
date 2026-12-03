@@ -222,8 +222,10 @@ func (s *Server) sysStats() map[string]any {
 	sysMu.Unlock()
 
 	memUsed, memTotal := readMem()
+	emmcUsed, emmcTotal := blockUsage("/")
 	out := map[string]any{
 		"mem_used": memUsed, "mem_total": memTotal,
+		"emmc_used": emmcUsed, "emmc_total": emmcTotal,
 		"trans_n": len(transTicks),
 		"io_read": ioRPct, "io_write": ioWPct,
 		"net_rx": netRPct, "net_tx": netTPct,

@@ -2740,6 +2740,14 @@ async function refreshLive() {
       const tc = tp == null ? '' : tp > 70 ? '#e8443f' : tp < 40 ? '#4cc38a' : '';
       const mem = (sy && sy.mem_total > 0)
         ? gb(sy.mem_used) + '<span class="u">/' + gb(sy.mem_total) + '</span>' : '—';
+      /* eMMC 系统盘: 程序、派生档缓存都在这; 快满时染色提醒 */
+      const gb1 = n => (n / 1073741824).toFixed(1);
+      const emmcTotal = (sy && sy.emmc_total) || 0;
+      const emmcUsed = (sy && sy.emmc_used) || 0;
+      const emmcPct = emmcTotal > 0 ? emmcUsed * 100 / emmcTotal : 0;
+      const emmc = emmcTotal > 0
+        ? gb1(emmcUsed) + '<span class="u">/' + gb1(emmcTotal) + 'GB</span>' : '—';
+      const emmcColor = emmcPct > 90 ? '#e8443f' : emmcPct > 75 ? '#e8a13f' : '';
       /* 转码 CPU: 与 CPU 格同口径(整机百分比), ×N 是当前转码进程数; 空闲显示"空闲" */
       const trn = (sy && sy.trans_n) || 0;
       const trv = !sy ? '—'
@@ -2759,10 +2767,12 @@ async function refreshLive() {
         cell('温度', tp != null ? tp + '°C' : '—', tc) +
         cell('CPU', (sy && sy.cpu_pct != null) ? sy.cpu_pct + '%' : '—') +
         cell('内存', mem) +
+        cell('eMMC', emmc, emmcColor) +
         cell('转码', trv, trc) +
         cell('读写', ios) +
         cell('硬转', hwv, hwc);
-      const trEl = syEl.children[3], ioEl = syEl.children[4], hwEl = syEl.children[5];
+      const emEl = syEl.children[3], trEl = syEl.children[4], ioEl = syEl.children[5], hwEl = syEl.children[6];
+      if (emEl) emEl.title = t('eMMC 系统盘占用 (程序 + 派生档缓存)');
       if (trEl) trEl.title = t('转码进程占整机 CPU 的百分比 (ffmpeg 硬解硬编), ×N 为进程数');
       if (ioEl) ioEl.title = t('磁盘读取/写入速率 (USB 硬盘 + 系统盘合计)');
       if (hwEl) hwEl.title = (hw && hw.detail) || 'rkmpp 硬解硬编自检';
