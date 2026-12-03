@@ -2,20 +2,19 @@
   "app": "TSL哨兵云",
   "component": "tesla-sentry-go",
   "channel": "beta",
-  "version": "3.2.328",
+  "version": "3.2.329",
   "date": "2026-12-03",
   "binary_url": "https://github.com/chyou38/tslsentry-go/releases/download/v3.2.328-beta/tslsentryd-arm64",
-  "sha256": "44dfbc161154700a4cd39e288d68414654dec48edf53d3d9b20a43410b4b4d5c",
-  "size": 9240738,
+  "sha256": "001480f5fb7bc78aba6866c58f45c8ffcb372d4433659a08daa9744b136dbf07",
+  "size": 9371810,
   "notes": [
+    "个性化系统优化：设置页新增实时日志回传（SSE + 回传队列 + 收集端）",
     "空间护栏补冗余：临界/严重水位推飞书告警（同档位 6 小时去重），恢复时补一条恢复通知",
     "空间护栏状态接入 /api/storage/status.guard（档位/剩余/总量/预留线/采样失败），原子快照无锁读取",
     "低水位自动停预合成（不再和车机抢 VPU/IO）",
     "新增 systemd 兜底：进程外的每分钟独立清理（tsf-space-fallback），服务挂了也生效",
     "离线回收：开机 5 分钟窗口 + flock 防并发 + 挂载前 fsck.exfat -n 体检",
     "新增每秒 XFS 空间护栏：只看外层剩余字节，8GiB/5% 预留线下自动清理可再生缓存（缩略图/派生/资源/合成/台阶），采样失败即 blocked 不按旧值决策",
-    "虚拟盘回收补 fsck.exfat -n 只读体检前置（车机离线窗口才 trim）",
-    "修复检查更新误报失败: 清单源 raw/jsdelivr 前置+预算放宽, 匿名限流时也能检测到新版",
-    "OTA 下载防卡死换源+进度条+实时速度"
+    "虚拟盘回收补 fsck.exfat -n 只读体检前置（车机离线窗口才 trim）"
   ]
 }
