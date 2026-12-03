@@ -588,6 +588,19 @@
     <div class="hint" id="pw-msg"></div>
     <div class="updbtns" style="margin-top:16px"><button class="mini logout" onclick="doLogout()">退出登录</button></div>
   </div>
+  <div id="tab-opt" style="display:none">
+    <div class="stabsec sep">个性化系统优化</div>
+    <label class="nrow"><span>实时日志回传（掉盘/重启取证）</span><input type="checkbox" id="lgship-on" onchange="logShipToggle(this.checked)"></label>
+    <div class="hint">开启后盒子按设定间隔把运行日志推到你的服务器；服务器不在线也不影响车机写入，队列有上限。</div>
+    <div class="brandrow"><input class="ninput" id="lgship-url" placeholder="收集端地址，如 http://100.66.49.42:8642/logs" autocomplete="off"></div>
+    <div class="brandrow"><select id="lgship-int" class="storage-select">
+      <option value="1">1 秒</option><option value="5">5 秒</option><option value="15">15 秒</option><option value="60">60 秒</option>
+    </select></div>
+    <div class="updbtns"><button class="mini primary" onclick="logShipSave()">保存</button><button class="mini" onclick="logShipTest()">测试推送</button><button class="mini" onclick="logTailLoad()">刷新日志</button></div>
+    <div class="hint" id="lgship-msg">—</div>
+    <div class="hint" id="lgship-stat">—</div>
+    <div id="lgship-log" style="max-height:240px;overflow:auto;font:12px/1.5 ui-monospace,Menlo,monospace;background:rgba(127,127,127,.08);padding:8px;border-radius:8px;white-space:pre-wrap">—</div>
+  </div>
   <div id="tab-debug" style="display:none">
   <div class="stabsec sep">存储与系统状态</div>
     <nav class="storwrap" id="storwrap" style="padding:0">

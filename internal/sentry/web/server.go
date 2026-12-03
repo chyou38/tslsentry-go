@@ -46,7 +46,7 @@ import (
 var assets embed.FS
 
 // Version 由 -ldflags 注入；开发构建显示 dev。
-var Version = "3.2.328"
+var Version = "3.2.329"
 
 // captiveProbe 是手机/电脑连上盒子热点后，系统用来判断"这个 WiFi 要不要登录"的探测路径。
 // iOS 的 CNA、Android 的 generate_204、Windows 的 connecttest 都会打这些地址；
@@ -92,6 +92,9 @@ type Server struct {
 	// spaceGuard 只被空间护栏 goroutine读写，pub 是给 HTTP 侧读的无锁快照。
 	spaceGuard spaceGuardState
 	pub        pubSpace
+
+	// logs 是运行日志环形缓冲 + 回传队列（个性化系统优化）
+	logs *logShip
 }
 
 // New 组装服务；addr 只用于给 ffmpeg 生成镜像片段的本地 http 源。
@@ -118,6 +121,7 @@ func New(cfg sentryconfig.Config, addr string) *Server {
 	s.startSpaceGuard()
 	s.startCompositePreheat()
 	s.startSentryPush()
+	s.startLogShip()
 	return s
 }
 
@@ -219,6 +223,8 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 		s.compositeStream(w, r)
 	case path == "/api/settings":
 		s.settingsAPI(w, r)
+	case path == "/api/logs/tail" || path == "/api/logs/stream" || path == "/api/logs/ship" || path == "/api/logs/test":
+		s.logsAPI(w, r)
 	case path == "/api/drive_lock":
 		s.driveLock(w, r)
 	case path == "/api/ui/style":

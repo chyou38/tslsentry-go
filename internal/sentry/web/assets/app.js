@@ -5370,6 +5370,66 @@ function toast(msg) {
   box.textContent = t(msg); box.style.display = 'block';
   setTimeout(() => box.style.display = 'none', 2500);
 }
+/* ---------- 个性化系统优化: 实时日志回传 (设置→系统优化, 服务端 settings.json) ---------- */
+function logShipRender(j) {
+  if (!j) return;
+  const on = document.getElementById('lgship-on');
+  if (on) on.checked = !!j.enabled;
+  const u = document.getElementById('lgship-url');
+  if (u && j.url !== undefined && document.activeElement !== u) u.value = j.url || '';
+  const it = document.getElementById('lgship-int');
+  if (it && j.interval_sec) it.value = String(j.interval_sec);
+  const st = document.getElementById('lgship-stat');
+  if (st) {
+    const q = [j.enabled ? '已开启' : '未开启'];
+    if (j.url) q.push('目标 ' + j.url);
+    if (j.interval_sec) q.push('每 ' + j.interval_sec + ' 秒');
+    q.push('已传 ' + (j.pushed || 0) + ' 行');
+    q.push('积压 ' + (j.queued || 0));
+    if (j.last_ok) q.push('上次成功 ' + j.last_ok);
+    if (j.last_err) q.push('错误: ' + j.last_err);
+    st.textContent = q.join(' · ');
+  }
+}
+function logShipLoad() {
+  fetch('/api/logs/ship', { cache: 'no-store' }).then(r => r.json()).then(logShipRender).catch(() => {});
+}
+function logShipBody(enabled) {
+  const u = document.getElementById('lgship-url');
+  const it = document.getElementById('lgship-int');
+  return { enabled: !!enabled, url: (u ? u.value : '').trim(), interval_sec: it ? +it.value : 5 };
+}
+function logShipSend(body, tip) {
+  const msg = document.getElementById('lgship-msg');
+  fetch('/api/logs/ship', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    .then(r => r.json())
+    .then(j => {
+      if (msg) msg.textContent = j.ok ? (tip || '已保存') : ('失败: ' + (j.msg || ''));
+      logShipLoad();
+    })
+    .catch(e => { if (msg) msg.textContent = '保存失败: ' + e; });
+}
+function logShipToggle(v) { logShipSend(logShipBody(v), v ? '已开启回传' : '已关闭回传'); }
+function logShipSave() {
+  const on = document.getElementById('lgship-on');
+  logShipSend(logShipBody(on && on.checked), '已保存');
+}
+function logShipTest() {
+  const msg = document.getElementById('lgship-msg');
+  fetch('/api/logs/test', { method: 'POST' })
+    .then(r => r.json())
+    .then(j => { if (msg) msg.textContent = j.ok ? ('测试已发送 ' + (j.sent || 0) + ' 行') : ('失败: ' + (j.msg || '')); })
+    .catch(e => { if (msg) msg.textContent = '测试失败: ' + e; });
+}
+function logTailLoad() {
+  fetch('/api/logs/tail?n=150', { cache: 'no-store' }).then(r => r.json()).then(j => {
+    const box = document.getElementById('lgship-log');
+    if (!box) return;
+    const lines = j.lines || [];
+    box.textContent = lines.length ? lines.join('\n') : '暂无日志';
+    box.scrollTop = box.scrollHeight;
+  }).catch(() => {});
+}
 function doLogout() {
   if (!confirm(t('确定要退出登录吗？'))) return;
   location.href = '/logout';
@@ -5377,8 +5437,8 @@ function doLogout() {
 let storageTimer = null;
 function stab(which) {
   /* 一个页签可以带多块内容: 车辆个性化=锁车语音+涂装, 设置=风扇+杂项 */
-  const GROUPS = { car: ['audio', 'wraps'], settings: ['debug', 'skin', 'lang', 'update'], doctor: ['doctor'] };
-  const ALL = ['net', 'files', 'audio', 'wraps', 'notify', 'app', 'auth', 'doctor', 'lang', 'skin', 'brand', 'debug', 'update'];
+  const GROUPS = { car: ['audio', 'wraps'], settings: ['opt', 'debug', 'skin', 'lang', 'update'], doctor: ['doctor'] };
+  const ALL = ['net', 'files', 'audio', 'wraps', 'notify', 'app', 'auth', 'doctor', 'lang', 'skin', 'brand', 'opt', 'debug', 'update'];
   const show = GROUPS[which] || [which];
   ALL.forEach(k => {
     const t = document.getElementById('tab-' + k);
@@ -5391,6 +5451,7 @@ function stab(which) {
   if (storageTimer) { clearInterval(storageTimer); storageTimer = null; }
   if (which === 'settings') {
     topstatUI();
+    logShipLoad();
     dbgLoad();
     applyStyle(savedStyle());
     renderLangGrid();

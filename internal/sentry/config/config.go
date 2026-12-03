@@ -250,6 +250,12 @@ type Settings struct {
 	PrewarmQs            []string `json:"prewarm_qs"`
 	ArchiveIntervalMin   int      `json:"archive_interval_min"`
 	RecentKeepMin        int      `json:"recent_keep_min"`
+
+	// 个性化系统优化：运行日志实时回传
+	LogShipEnabled  bool   `json:"log_ship_enabled"`
+	LogShipURL      string `json:"log_ship_url"`
+	LogShipInterval int    `json:"log_ship_interval_sec"`
+	LogShipToken    string `json:"log_ship_token"`
 }
 
 // DefaultSettings 是 Python 版的初始设置。
@@ -263,6 +269,7 @@ func DefaultSettings() Settings {
 		BitratePct: 100, Ramp: false, CompPreheat: true,
 		PrewarmResumeMin: 2, PreviewSec: 30, PrewarmQs: []string{"360p"},
 		ArchiveIntervalMin: 10, RecentKeepMin: 60,
+		LogShipEnabled: false, LogShipURL: "", LogShipInterval: 5,
 	}
 }
 
@@ -334,6 +341,10 @@ func normalizeSettings(d Settings) Settings {
 	d.CarSlots = clamp(d.CarSlots, 1, 4)
 	d.EncThreads = clamp(d.EncThreads, 1, 4)
 	d.Nice = clamp(d.Nice, 0, 19)
+	if d.LogShipInterval <= 0 {
+		d.LogShipInterval = 5
+	}
+	d.LogShipInterval = clamp(d.LogShipInterval, 1, 300)
 	d.BitratePct = clamp(d.BitratePct, 50, 200)
 	switch d.UpdateChannel {
 	case "stable", "beta", "dev":
