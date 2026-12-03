@@ -2,14 +2,16 @@
   "app": "TSL哨兵云",
   "component": "tesla-sentry-go",
   "channel": "beta",
-  "version": "3.2.331",
+  "version": "3.2.332",
   "date": "2026-12-03",
   "binary_url": "https://raw.githubusercontent.com/chyou38/tslsentry-go/beta/bin/tslsentryd-arm64",
-  "sha256": "1a8a55ac396b0c1ffc107c1424d849cafeaa09b43a36db9e89264e1a0fbe183e",
+  "sha256": "b7402115a7f50330c4df0aa6e4b821c2ca6083bdb57648f61e2dd54193dc0388",
   "size": 9371810,
   "notes": [
-    "预热合成只预热每个行车会话的第一分钟：RecentClips 按分钟聚事件导致旧版每分钟起一次 ffmpeg，与车机写入抢同一块 USB 盘引发车机超时复位；现按 90s 连续性识别会话，后续分钟不再预热，点开播放按需合成",
-    "抽帧缩略图全面转 VPU 硬解（h264_rkmpp + hwdownload），作品库/作品封面两处单帧抽帧同步硬解，VPU 忙或异常自动退回软解",
-    "六路合成播放路径保持硬解硬编（h264_rkmpp + scale_rkrga），CPU 只承担 xstack 拼图"
+    "合成输入免拷贝到数据盘：六路合成播放、会话预热、事件封面、哨兵/飞书推送抽帧的 ffmpeg 输入改为暂存到 tmpfs（RAM，/tmp/tsl-stage），数据盘零二次写入，彻底避开与车机写入抢同一块 USB 盘引发复位；RAM 暂存上限 384MB、最旧优先即时回收",
+    "硬件 ffmpeg（rkmpp 定制构建）仅支持 file/pipe 协议、无 http，无法吃回环 URL，故用 RAM 可 seek 暂存替代数据盘 stage，既保硬解硬编又消除磁盘写放大",
+    "镜像直读 Reader 增加整簇缓冲：网页播放经回环 HTTP 只读镜像原片（真零拷贝），128KB 簇按 32KB 小块顺序读命中内存，避免 4 倍读放大",
+    "合成缓存键由源大小/mtime 给出，原片更新即失效；ffprobe 探测超时放宽到 20s",
+    "保留 3.2.331：预热只合成每个行车会话第一分钟、抽帧全面 VPU 硬解、六路合成硬解硬编"
   ]
 }

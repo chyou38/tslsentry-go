@@ -22,7 +22,8 @@ import (
 	"time"
 )
 
-// CompRequest 是一次合成请求；Paths 必须是本机可读的绝对路径。
+// CompRequest 是一次合成请求；Paths 为本机可 seek 的绝对路径。
+// 3.2.332：镜像原片由上层暂存到 tmpfs（RAM）后传入，数据盘零二次写入。
 type CompRequest struct {
 	Paths    []string
 	Quality  string
@@ -57,6 +58,9 @@ type Composite struct {
 	CacheDir  string
 	EvDir     string
 	PartDir   string
+	// Stat 返回路径对应源的大小与修改时间；直读 URL 由镜像元数据给出，
+	// 本地路径回退 os.Stat。用于缓存键，确保原片更新后缓存失效。
+	Stat func(path string) (size, mtime int64, ok bool)
 
 	hwOnce sync.Once
 	hwOK   bool
@@ -116,8 +120,14 @@ func (c *Composite) CacheKey(req CompRequest) string {
 	paths := append([]string(nil), req.Paths...)
 	sort.Strings(paths)
 	for _, p := range paths {
-		if st, err := os.Stat(p); err == nil {
-			fmt.Fprintf(h, "%s|%d|%d|", p, st.Size(), st.ModTime().Unix())
+		sz, mt, ok := int64(0), int64(0), false
+		if c.Stat != nil {
+			sz, mt, ok = c.Stat(p)
+		} else if st, err := os.Stat(p); err == nil {
+			sz, mt, ok = st.Size(), st.ModTime().Unix(), true
+		}
+		if ok {
+			fmt.Fprintf(h, "%s|%d|%d|", p, sz, mt)
 		} else {
 			fmt.Fprintf(h, "%s|", p)
 		}
@@ -411,7 +421,7 @@ func Layout(n, cellW, cellH int) (string, int, int) {
 }
 
 func (c *Composite) probeSize(path string) (int, int) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, c.FFprobe, "-v", "error", "-select_streams", "v:0",
 		"-show_entries", "stream=width,height", "-of", "csv=p=0", path).Output()
@@ -428,7 +438,7 @@ func (c *Composite) probeSize(path string) (int, int) {
 }
 
 func (c *Composite) probeDuration(path string) float64 {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, c.FFprobe, "-v", "error", "-show_entries",
 		"format=duration", "-of", "default=nw=1:nk=1", path).Output()

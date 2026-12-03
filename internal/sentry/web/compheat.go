@@ -108,7 +108,7 @@ type clipsEventRef struct {
 	n    int
 }
 
-// resolveLatest 把某个事件下的全部机位落到 stage 本地文件（预合成要读普通文件）。
+// resolveLatest 返回某事件下全部机位的直读输入（3.2.332：回环 URL 只读镜像，免拷贝）。
 func (s *Server) resolveLatest(cat, name string) []string {
 	evs := s.Scanner.Events(false)[cat]
 	for _, ev := range evs {
@@ -117,7 +117,7 @@ func (s *Server) resolveLatest(cat, name string) []string {
 		}
 		out := make([]string, 0, len(ev.Videos))
 		for _, v := range ev.Videos {
-			if fp, err := s.materialize(v.URL); err == nil {
+			if fp, err := s.mediaInput(v.URL); err == nil {
 				out = append(out, fp)
 			}
 		}

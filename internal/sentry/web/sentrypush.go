@@ -192,7 +192,7 @@ func (s *Server) sentryThumb(name string) (string, error) {
 	if url0 == "" {
 		return "", fmt.Errorf("事件无视频: %s", name)
 	}
-	p, err := s.materialize(url0)
+	p, err := s.mediaInput(url0)
 	if err != nil {
 		return "", err
 	}

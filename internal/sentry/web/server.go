@@ -26,6 +26,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -46,7 +47,7 @@ import (
 var assets embed.FS
 
 // Version 由 -ldflags 注入；开发构建显示 dev。
-var Version = "3.2.331"
+var Version = "3.2.332"
 
 // captiveProbe 是手机/电脑连上盒子热点后，系统用来判断"这个 WiFi 要不要登录"的探测路径。
 // iOS 的 CNA、Android 的 generate_204、Windows 的 connecttest 都会打这些地址；
@@ -117,6 +118,8 @@ func New(cfg sentryconfig.Config, addr string) *Server {
 	go s.applyBootWiFi()
 	s.Comp = media.NewComposite(cfg.CellWidth, cfg.FFmpeg, cfg.FFprobe, cfg.VPUFFmpeg,
 		cfg.CompCacheDir, cfg.CompEvDir, cfg.CompPartDir)
+	// 3.2.332：直读免拷贝——合成输入用回环 HTTP URL 只读镜像，缓存键由镜像元数据给出。
+	s.Comp.Stat = s.mediaStat
 	// 3.2.331：抽帧缩略图也走 VPU 硬解（探测失败自动退回软解）。
 	s.Thumbs.HWBin = cfg.VPUFFmpeg
 	s.Thumbs.HWOK = s.Comp.HW
@@ -715,15 +718,12 @@ func (s *Server) camThumbPath(cat, name, cam string) (string, error) {
 	if first == "" {
 		return "", fmt.Errorf("无该机位片段")
 	}
-	local, err := s.materialize(cat + "/" + name + "/" + first)
+	inp, err := s.mediaInput(cat + "/" + name + "/" + first)
 	if err != nil {
 		return "", err
 	}
-	st, err := os.Stat(local)
-	if err != nil {
-		return "", err
-	}
-	return s.Thumbs.Get(local, "", "cam:"+cat+"/"+name+"/"+cam, st.Size(), st.ModTime().Unix(), 0)
+	sz, mt, _ := s.mediaStat(inp)
+	return s.Thumbs.Get(inp, "", "cam:"+cat+"/"+name+"/"+cam, sz, mt, 0)
 }
 
 func (s *Server) serveCamThumb(w http.ResponseWriter, r *http.Request) {
@@ -833,7 +833,7 @@ func (s *Server) compositeStream(w http.ResponseWriter, r *http.Request) {
 	}
 	paths := make([]string, 0, len(raw))
 	for _, p := range raw {
-		fp, err := s.materialize(p)
+		fp, err := s.mediaInput(p)
 		if err != nil {
 			writeJSON(w, 400, map[string]any{"error": "bad path"})
 			return
@@ -868,9 +868,11 @@ func (s *Server) resolveMany(list []string) []string {
 	return out
 }
 
-// materialize 把镜像里的片段落到 stage 目录，供 ffmpeg 当普通文件读。
+// materializeTo 把镜像里的片段落到指定目录，供 ffmpeg 当普通可 seek 文件读。
 // 文件名按（相对路径 + 大小 + mtime）哈希，重复请求直接复用。
-func (s *Server) materialize(mediaPath string) (string, error) {
+// 硬件 ffmpeg（rkmpp 定制构建）只支持 file/pipe 协议、无 http，故合成输入必须是
+// 可 seek 的本地文件；3.2.332 把该目录指向 tmpfs（RAM），数据盘零二次写入。
+func (s *Server) materializeTo(dir, mediaPath string) (string, error) {
 	cat, name, fn, ok := parseMediaURL(mediaPath)
 	if !ok {
 		return "", fmt.Errorf("bad path")
@@ -896,14 +898,14 @@ func (s *Server) materialize(mediaPath string) (string, error) {
 	}
 	size, mtime := rd.Size(), rd.ModTime()
 	h := sha256.Sum256([]byte(fmt.Sprintf("%s|%d|%d", imgRel, size, mtime)))
-	out := filepath.Join(s.Cfg.StageDir, hex.EncodeToString(h[:])[:20]+".mp4")
+	out := filepath.Join(dir, hex.EncodeToString(h[:])[:20]+".mp4")
 	if st, err := os.Stat(out); err == nil && st.Size() == size {
 		return out, nil
 	}
-	_ = os.MkdirAll(s.Cfg.StageDir, 0o755)
+	_ = os.MkdirAll(dir, 0o755)
 	// 并发请求同一片段时各自写各自的临时文件，最后 rename 覆盖，
 	// 避免两个 io.Copy 抢同一个 .part 写坏缓存。
-	tmp, err := os.CreateTemp(s.Cfg.StageDir, hex.EncodeToString(h[:])[:16]+"-*.part")
+	tmp, err := os.CreateTemp(dir, hex.EncodeToString(h[:])[:16]+"-*.part")
 	if err != nil {
 		return "", err
 	}
@@ -922,6 +924,56 @@ func (s *Server) materialize(mediaPath string) (string, error) {
 		return "", err
 	}
 	return out, nil
+}
+
+// materialize 落到数据盘 stage（仅导出/遥测等偶发、需长期复用的场景）。
+func (s *Server) materialize(mediaPath string) (string, error) {
+	return s.materializeTo(s.Cfg.StageDir, mediaPath)
+}
+
+// ramStageDir 是 tmpfs（RAM）上的合成输入暂存目录：ffmpeg 读可 seek 本地文件，
+// 但写入只发生在内存，数据盘零二次写，彻底避开与车机写入抢盘。
+func (s *Server) ramStageDir() string {
+	return "/tmp/tsl-stage"
+}
+
+// gcRamStage 限制 RAM 暂存总量，超出按最旧优先 unlink。Linux 下 unlink 已打开的
+// 文件不影响正在读它的 ffmpeg（fd 持有数据到关闭），故可安全即时回收。
+func (s *Server) gcRamStage(dir string, capBytes int64) {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	type fi struct {
+		name string
+		size int64
+		mod  time.Time
+	}
+	var files []fi
+	var total int64
+	for _, e := range ents {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".mp4") {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		files = append(files, fi{e.Name(), info.Size(), info.ModTime()})
+		total += info.Size()
+	}
+	if total <= capBytes {
+		return
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].mod.Before(files[j].mod) })
+	for _, f := range files {
+		if total <= capBytes {
+			break
+		}
+		if os.Remove(filepath.Join(dir, f.name)) == nil {
+			total -= f.size
+		}
+	}
 }
 
 // ---------- 设置 ----------
@@ -1431,6 +1483,51 @@ func clientIP(r *http.Request) string {
 }
 
 // ---------- 工具 ----------
+
+// mediaInput 返回供 ffmpeg/ffprobe 合成的可 seek 本地输入（3.2.332 免拷贝到数据盘）：
+// 已有本地缓存直接用；否则把镜像原片暂存到 tmpfs（RAM）再交给硬件 ffmpeg。
+// 硬件 ffmpeg 定制构建仅支持 file/pipe 协议、无 http，无法吃回环 URL，故用 RAM 暂存
+// 替代数据盘 stage——写入只落内存，数据盘零二次写，避开与车机写入抢盘引发复位。
+func (s *Server) mediaInput(mediaPath string) (string, error) {
+	cat, name, fn, ok := parseMediaURL(mediaPath)
+	if !ok {
+		return "", fmt.Errorf("bad path")
+	}
+	if local, _ := s.resolve(cat, name, fn); local != "" {
+		return local, nil
+	}
+	dir := s.ramStageDir()
+	p, err := s.materializeTo(dir, mediaPath)
+	if err != nil {
+		return "", err
+	}
+	s.gcRamStage(dir, 384<<20) // RAM 暂存上限 384MB，超出最旧优先回收
+	return p, nil
+}
+
+// mediaStat 给合成缓存键提供源的大小/mtime：URL 走镜像元数据，本地路径走 os.Stat。
+func (s *Server) mediaStat(path string) (int64, int64, bool) {
+	if strings.HasPrefix(path, "http://") || strings.HasPrefix(path, "https://") {
+		rel := strings.TrimPrefix(path, s.selfBase)
+		rel = strings.TrimPrefix(rel, "/media/")
+		cat, name, fn, ok := splitMedia(rel)
+		if !ok {
+			return 0, 0, false
+		}
+		_, imgRel := s.resolve(cat, name, fn)
+		if imgRel == "" {
+			return 0, 0, false
+		}
+		if src := s.imgSrc(); src != nil {
+			return src.Stat(imgRel)
+		}
+		return 0, 0, false
+	}
+	if st, err := os.Stat(path); err == nil {
+		return st.Size(), st.ModTime().Unix(), true
+	}
+	return 0, 0, false
+}
 
 func splitMedia(rel string) (cat, name, fn string, ok bool) {
 	parts := strings.Split(rel, "/")

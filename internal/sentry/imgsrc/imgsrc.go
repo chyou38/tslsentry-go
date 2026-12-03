@@ -486,6 +486,11 @@ type Reader struct {
 	e        *Entry
 	clusters []uint32
 	off      int64
+	// 3.2.332：缓存最近读过的整簇。ffmpeg/HTTP 按 32KB 小块顺序读，
+	// 簇是 128KB，不缓冲会把同一簇反复读 4 遍（读放大压垮慢速 USB 盘）。
+	buf   []byte
+	bufCl uint32
+	bufOK bool
 }
 
 // Open 打开镜像里的一个文件用于 Range 直出。
@@ -509,9 +514,16 @@ func (r *Reader) Read(p []byte) (int, error) {
 		return 0, io.EOF
 	}
 	cl := r.clusters[idx]
-	data, err := r.s.readCluster(cl)
-	if err != nil {
-		return 0, err
+	var data []byte
+	if r.bufOK && r.bufCl == cl {
+		data = r.buf
+	} else {
+		var err error
+		data, err = r.s.readCluster(cl)
+		if err != nil {
+			return 0, err
+		}
+		r.buf, r.bufCl, r.bufOK = data, cl, true
 	}
 	if inner >= int64(len(data)) {
 		return 0, io.EOF
