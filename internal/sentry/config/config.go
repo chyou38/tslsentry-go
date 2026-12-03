@@ -71,8 +71,10 @@ func Default() Config {
 		BrandDir:     filepath.Join(rt, "brand"),
 		SettingsFile: envOr("TSF_SETTINGS", filepath.Join(rt, "settings.json")),
 		AuthFile:     envOr("TSF_AUTH_FILE", filepath.Join(rt, "auth.conf")),
-		CompCacheDir: envOr("TSF_COMP_CACHE", filepath.Join(rt, "fmp4-cache")),
-		CompEvDir:    filepath.Join(envOr("TSF_COMP_CACHE", filepath.Join(rt, "fmp4-cache")), "ev"),
+		// 合成分片属可再生的中间产物, 一律落数据盘(/mnt/tsf-storage),
+		// 别写 eMMC: 根分区只有 6.5G, 六路合成 + 预合成很容易把它塞满。
+		CompCacheDir: envOr("TSF_COMP_CACHE", filepath.Join(envOr("TSF_DATA", "/mnt/tsf-storage"), "cache", "comp")),
+		CompEvDir:    filepath.Join(envOr("TSF_COMP_CACHE", filepath.Join(envOr("TSF_DATA", "/mnt/tsf-storage"), "cache", "comp")), "ev"),
 		CompPartDir:  envOr("TSF_COMP_PART_DIR", "/dev/shm/tsf-comp"),
 		StorageMnt:   "/mnt/tsf-storage",
 		DataDir:      envOr("TSF_DATA", "/mnt/tsf-storage"),
@@ -229,6 +231,7 @@ type Settings struct {
 	AmapKey              string   `json:"amap_key"`
 	OpenView             string   `json:"open_view"`
 	OpenAutoplay         bool     `json:"open_autoplay"`
+	OldCar               bool     `json:"old_car"`
 	DriveLock            bool     `json:"drive_lock"`
 	ArchivePace          bool     `json:"archive_pace"`
 	DrivePerf            bool     `json:"drive_perf"`

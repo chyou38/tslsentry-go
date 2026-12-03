@@ -11,7 +11,7 @@
 <meta name="apple-mobile-web-app-title" content="TSL哨兵云">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <script>if('serviceWorker' in navigator){navigator.serviceWorker.register('/sw.js').catch(function(){});}</script>
-<link rel="stylesheet" href="/s.css"><script>
+<link rel="stylesheet" href="/s.css?v=__APP_VER__"><script>
 /* 版本自检: 服务端升级后, 若当前页面仍是旧版本就自动重载 (看片时不打断, 最多 2 次防死循环) */
 (function () {
   var MY = "__APP_VER__";
@@ -64,8 +64,8 @@
 <symbol id="i-brand" viewBox="0 0 24 24"><path d="M12 3.6l2.35 4.05 4.55.7-3.3 3.2.8 4.55L12 13.95 7.6 16.1l.8-4.55-3.3-3.2 4.55-.7z"/></symbol>
 </defs></svg>
 <header><h1><img class="blogo" id="blogo" src="/api/brand/logo" alt=""><span id="bname">TSL哨兵云</span></h1><span class="sub" id="stat"></span>
-<span id="live" title="车机在线只读同步状态" style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);background:var(--panel2);border:1px solid var(--line);border-radius:14px;padding:4px 10px;white-space:nowrap"><span id="livedot" style="width:7px;height:7px;border-radius:50%;background:#5f6b76"></span><span id="livetxt">同步状态</span></span>
-<nav class="tabs" id="tabs"></nav><button id="libbtn" title="我的作品" onclick="openLib()"><svg class="ic"><use href="#i-folder"/></svg></button><button id="theme" title="主题: 自动/浅色/深色" onclick="cycleTheme()"><svg class="ic"><use href="#i-theme"/></svg></button><button id="gear" title="设置"><svg class="ic"><use href="#i-gear"/></svg></button></header>
+<span id="live" title="实时缓存" style="display:inline-flex;align-items:center;font-size:12px;color:var(--muted);background:var(--panel2);border:1px solid var(--line);border-radius:14px;padding:4px 7px;white-space:nowrap"><span id="livedot" style="width:7px;height:7px;border-radius:50%;background:#5f6b76"></span></span>
+<nav class="tabs" id="tabs"></nav><span id="topstat" title="系统状态与网速 (设置→存储与系统状态 可开关)" style="display:none;align-items:center;gap:6px;font-size:11px;color:var(--muted);background:var(--panel2);border:1px solid var(--line);border-radius:14px;padding:4px 10px;white-space:nowrap"></span><button id="libbtn" title="我的作品" onclick="openLib()"><svg class="ic"><use href="#i-folder"/></svg></button><button id="theme" title="主题: 自动/浅色/深色" onclick="cycleTheme()"><svg class="ic"><use href="#i-theme"/></svg></button><button id="gear" title="设置"><svg class="ic"><use href="#i-gear"/></svg></button></header>
 <!-- 存储与系统状态卡已移入 个性化→设置→更新上方 (常驻展开) -->
 <div class="ovplay" id="ovplay">
   <div class="ovtop">
@@ -344,6 +344,17 @@
     <div id="net-bt-devs" style="display:flex;flex-wrap:wrap;gap:6px;margin:6px 0"></div>
     <div class="hint" id="net-bt-pan">--</div>
     <div class="hint">手机先开启“个人热点 / 蓝牙共享”，配对后点设备上的“连接网络”。Android 与 iPhone 均通过手机自身的蓝牙共享上网。</div>
+    <b style="font-size:13px;margin-top:10px;display:block">USB 网络（直连电脑）</b>
+    <div class="hint" id="net-usb-live">--</div>
+    <div class="brandrow">
+      <select id="net-usb-enable" class="storage-select">
+        <option value="0">关闭（仅车机U盘）</option>
+        <option value="rndis">Windows（RNDIS，免驱）</option>
+        <option value="ecm">Linux / macOS（ECM，免驱）</option>
+      </select>
+      <button class="primary" onclick="netApplyUsb()">应用 USB 网络</button>
+    </div>
+    <div class="hint">开启后 USB 连电脑会多出一张网卡：盒子 10.10.10.2，电脑自动获取 10.10.10.x，浏览器开 http://10.10.10.2 即可进后台。Windows 电脑选 RNDIS，Mac / Linux 电脑选 ECM，均免驱；不需要就关掉，只保留车机U盘。切换会让 USB 短暂重枚举，车机正在写入时会自动拒绝。</div>
     <div class="hint" id="net-err" style="display:none;color:#e8443f"></div>
   </div>
   <div id="tab-audio" style="display:none">
@@ -445,7 +456,7 @@
     </div>
     <div id="arch-hint" class="hint" style="display:none">数据盘：作品、快照与派生文件，均在 XFS 数据盘上；无独立缓存区。</div>
     <div class="pwwrap" id="pwwrap" style="display:none">
-      <div class="storrow"><span class="storlab">数据盘（XFS · 不含镜像）容量 / 实际占用</span><span class="storval" id="pwarc">读取中…</span></div>
+      <div class="storrow"><span class="storlab">数据盘（XFS · 不含镜像）实际占用 / 容量</span><span class="storval" id="pwarc">读取中…</span></div>
       <div class="storbar"><i id="pwarcbar"></i></div>
       <div class="storrow"><span class="storlab">其中·派生/合成缓存</span><span class="storval" id="pwfm4">读取中…</span></div>
       <div class="storbar"><i id="pwfm4bar"></i></div>
@@ -470,7 +481,7 @@
     <input class="ninput" id="nt-to" placeholder="接收人: 你的 open_id (ou_ 开头) 或飞书登录邮箱">
     <select class="ninput" id="nt-media" onchange="ntMediaUI()">
       <option value="thumb">推送内容：封面卡片（触发那帧图 + 信息，最快）</option>
-      <option value="video">推送内容：触发摄像头视频（可回放）</option>
+      <option value="video">推送内容：封面卡片 + 触发镜头单路视频（带遥测 HUD）</option>
     </select>
     <div id="nt-vwrap" style="display:none">
       <select class="ninput" id="nt-quality">
@@ -578,6 +589,19 @@
     <div class="updbtns" style="margin-top:16px"><button class="mini logout" onclick="doLogout()">退出登录</button></div>
   </div>
   <div id="tab-debug" style="display:none">
+  <div class="stabsec sep">存储与系统状态</div>
+    <nav class="storwrap" id="storwrap" style="padding:0">
+      <div class="storcard open" id="storcard">
+        <div class="storrow"><span class="storlab">虚拟U盘</span><span class="storval" id="storvusb"></span></div>
+        <div class="storbar"><i id="storvusbbar"></i></div>
+        <div class="storextra" id="storextra">
+          <div class="storrow"><span class="storlab">数据盘（XFS）</span><span class="storval" id="stortot"></span></div>
+          <div class="storbar"><i id="stortotbar"></i></div>
+          <div class="storsys"><span class="storlab">系统状态</span><div class="sysgrid" id="storsys"></div></div>
+        </div>
+      </div>
+    </nav>
+  <label class="nrow"><span>主界面显示系统状态与网速</span><input type="checkbox" id="set-topstat" onchange="topstatSave(this.checked)"></label>
     <div class="stabsec sep">界面与播放</div>
     <div class="updrow"><span class="updk">默认画质</span>
       <select id="qmode" class="arc-select" onchange="setQMode(this.value)">
@@ -591,6 +615,12 @@
     </div>
     <div class="hint" id="qmode-state">—</div>
     <div class="hint" style="color:#8b96a3">自动：局域网内原画，公网或 Tailscale 用 360p。</div>
+    <div class="updrow"><span class="updk">老车模式（四路）</span>
+      <label class="updauto" style="margin:0" title="老车只有前视/后视/左B柱/右B柱四路"><span>启用</span>
+        <input type="checkbox" id="old-car" onchange="setOldCar(this.checked)">
+      </label>
+    </div>
+    <div class="hint">老车（只有四路摄像头的车型）开启后隐藏六路全景与前翼视角，播放默认四路全景。</div>
     <div class="updrow"><span class="updk">播放模式</span>
       <select id="play-mode" class="arc-select" onchange="setPlayMode(this.value)">
         <option value="auto">自动 (局域网六路原生 / 远程服务端合成)</option>
@@ -606,10 +636,10 @@
         <option value="quad">四路全景</option>
         <option value="front">前视</option>
         <option value="back">后视</option>
-        <option value="left_pillar">左前翼</option>
-        <option value="right_pillar">右前翼</option>
-        <option value="left_repeater">左B柱</option>
-        <option value="right_repeater">右B柱</option>
+        <option value="left_pillar">左B柱</option>
+        <option value="right_pillar">右B柱</option>
+        <option value="left_repeater">左前翼</option>
+        <option value="right_repeater">右前翼</option>
       </select>
     </div>
     <div class="updrow"><span class="updk">打开自动播放</span>
@@ -653,18 +683,7 @@
     <div class="hint">语言设置保存在本机浏览器。</div>
   </div>
   <div id="tab-update" style="display:none">
-    <div class="stabsec sep">存储与系统状态</div>
-    <nav class="storwrap" id="storwrap" style="padding:0">
-      <div class="storcard open" id="storcard">
-        <div class="storrow"><span class="storlab">虚拟U盘</span><span class="storval" id="storvusb"></span></div>
-        <div class="storbar"><i id="storvusbbar"></i></div>
-        <div class="storextra" id="storextra">
-          <div class="storrow"><span class="storlab">数据盘（XFS）</span><span class="storval" id="stortot"></span></div>
-          <div class="storbar"><i id="stortotbar"></i></div>
-          <div class="storsys"><span class="storlab">系统状态</span><div class="sysgrid" id="storsys"></div></div>
-        </div>
-      </div>
-    </nav>
+    
     <div class="stabsec sep">地图与地点</div>
     <div class="updrow"><span class="updk">高德 Key</span><span class="updtag" id="amap-key-tag">—</span></div>
     <input id="amap-key" class="arc-input" type="password" style="width:100%;max-width:460px" autocomplete="new-password"

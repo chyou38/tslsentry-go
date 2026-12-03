@@ -71,6 +71,7 @@ func (s *Server) otaManifest() (map[string]any, string, error) {
 		return m, "https://api.github.com/" + repo + "@" + branch, nil
 	}
 	srcs := []string{
+		"https://gh-proxy.com/https://raw.githubusercontent.com/" + repo + "/" + branch + "/version.json",
 		"https://ghfast.top/https://raw.githubusercontent.com/" + repo + "/" + branch + "/version.json",
 		"https://fastly.jsdelivr.net/gh/" + repo + "@" + branch + "/version.json",
 		"https://gcore.jsdelivr.net/gh/" + repo + "@" + branch + "/version.json",
@@ -244,14 +245,123 @@ func (s *Server) otaApply(w http.ResponseWriter, r *http.Request) {
 	go s.otaRestart()
 }
 
-// otaDownload 流式下载并校验 sha256（清单没给 sha256 时只校验大小与 ELF magic）。
+// otaDownload 依次尝试 API 资产通道、镜像源与直连下载，并校验 sha256（清单没给 sha256 时只校验大小与 ELF magic）。
+// 国内多数宽带直连 github.com 超时，公共镜像限速且不稳；实测 api.github.com 与
+// release-assets.githubusercontent.com 直连可达且能跑满带宽，故 GitHub 资产首选 API 通道。
 func (s *Server) otaDownload(raw, sha, dir string) (string, error) {
-	u := raw
-	if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
+	if !strings.HasPrefix(raw, "http://") && !strings.HasPrefix(raw, "https://") {
 		return "", fmt.Errorf("binary_url 非法")
 	}
-	cli := &http.Client{Timeout: 90 * time.Second}
-	resp, err := cli.Get(u)
+	// 清单里可能直接写了镜像前缀地址，先还原出原始 GitHub 地址再走 API 通道。
+	orig := raw
+	for _, p := range otaMirrorPrefixes {
+		if strings.HasPrefix(orig, p) {
+			orig = strings.TrimPrefix(orig, p)
+			break
+		}
+	}
+	var lastErr error
+	if api := otaGitHubAssetAPI(orig); api != "" {
+		p, err := otaFetchHdr(api, sha, dir, "application/octet-stream")
+		if err == nil {
+			return p, nil
+		}
+		lastErr = err
+	}
+	for _, u := range otaMirrors(orig) {
+		p, err := otaFetchOne(u, sha, dir)
+		if err == nil {
+			return p, nil
+		}
+		lastErr = err
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("没有可用的下载源")
+	}
+	return "", lastErr
+}
+
+// otaGitHubAssetAPI 把 github.com 的 release 下载地址换成 api.github.com 的资产接口地址。
+// 下载时带 Accept: application/octet-stream，API 会 302 到 release-assets CDN，全程无需 github.com。
+// 解析失败或接口不可达时返回空串，调用方回退镜像/直连。
+func otaGitHubAssetAPI(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host != "github.com" {
+		return ""
+	}
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	// {owner}/{repo}/releases/download/{tag}/{name...}
+	if len(parts) < 6 || parts[2] != "releases" || parts[3] != "download" {
+		return ""
+	}
+	owner, repo, tag := parts[0], parts[1], parts[4]
+	name := strings.Join(parts[5:], "/")
+	api := "https://api.github.com/repos/" + owner + "/" + repo + "/releases/tags/" + tag
+	req, err := http.NewRequest(http.MethodGet, api, nil)
+	if err != nil {
+		return ""
+	}
+	req.Header.Set("User-Agent", "tslsentry-ota")
+	req.Header.Set("Accept", "application/vnd.github+json")
+	resp, err := (&http.Client{Timeout: 20 * time.Second}).Do(req)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return ""
+	}
+	var m struct {
+		Assets []struct {
+			Name string `json:"name"`
+			URL  string `json:"url"`
+		} `json:"assets"`
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&m) != nil {
+		return ""
+	}
+	for _, a := range m.Assets {
+		if a.Name == name && strings.HasPrefix(a.URL, "https://api.github.com/") {
+			return a.URL
+		}
+	}
+	return ""
+}
+
+var otaMirrorPrefixes = []string{"https://gh-proxy.com/", "https://ghfast.top/", "https://ghproxy.net/"}
+
+// otaMirrors 生成下载候选：镜像在前（国内直连 github.com 基本超时，放最后兜底）。
+func otaMirrors(raw string) []string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return []string{raw}
+	}
+	switch u.Host {
+	case "github.com", "raw.githubusercontent.com", "objects.githubusercontent.com":
+		out := make([]string, 0, len(otaMirrorPrefixes)+1)
+		for _, p := range otaMirrorPrefixes {
+			out = append(out, p+raw)
+		}
+		return append(out, raw)
+	}
+	return []string{raw}
+}
+
+func otaFetchOne(u, sha, dir string) (string, error) {
+	return otaFetchHdr(u, sha, dir, "")
+}
+
+func otaFetchHdr(u, sha, dir, accept string) (string, error) {
+	req, err := http.NewRequest(http.MethodGet, u, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "tslsentry-ota")
+	if accept != "" {
+		req.Header.Set("Accept", accept)
+	}
+	// 镜像实测约 160KB/s，9MB 需 60s 上下，45s 会拦腰截断，放宽到 150s。
+	resp, err := (&http.Client{Timeout: 150 * time.Second}).Do(req)
 	if err != nil {
 		return "", err
 	}

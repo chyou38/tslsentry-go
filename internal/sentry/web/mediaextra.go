@@ -4,12 +4,18 @@ package web
 // 导出任务真实调用 ffmpeg，进度来自 ffmpeg -progress，成品写入 LibDir 并生成 .meta.json。
 
 import (
+	"image"
+	"image/color"
+	"image/draw"
+	"image/png"
+
 	"bufio"
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -22,6 +28,9 @@ import (
 	"time"
 
 	sentryconfig "github.com/chyou38/tslsentry-go/internal/sentry/config"
+	"golang.org/x/image/font"
+	"golang.org/x/image/font/opentype"
+	"golang.org/x/image/math/fixed"
 )
 
 type exportJob struct {
@@ -39,6 +48,17 @@ func (j *exportJob) set(state string, pct int, err, file string) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	j.State, j.Pct, j.Err, j.File = state, pct, err, file
+}
+
+func (j *exportJob) setPct(pct int) {
+	if j == nil {
+		return
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if pct > j.Pct {
+		j.Pct = pct
+	}
 }
 
 func (j *exportJob) snap() map[string]any {
@@ -291,8 +311,8 @@ func probeDuration(ffprobe, p string) int {
 // ---------- 导出/缝合 ----------
 
 var camOrder = []string{"front", "back", "left_repeater", "right_repeater", "left_pillar", "right_pillar"}
-var camNames = map[string]string{"front": "前视", "back": "后视", "left_repeater": "左B柱",
-	"right_repeater": "右B柱", "left_pillar": "左前翼", "right_pillar": "右前翼"}
+var camNames = map[string]string{"front": "前视", "back": "后视", "left_repeater": "左前翼",
+	"right_repeater": "右前翼", "left_pillar": "左B柱", "right_pillar": "右B柱"}
 
 func camOfFile(name string) string {
 	base := strings.TrimSuffix(filepath.Base(name), filepath.Ext(name))
@@ -304,46 +324,93 @@ func camOfFile(name string) string {
 	return ""
 }
 
-func (s *Server) eventFiles(cat, name string, cams []string, explicit []string) []string {
-	dir := filepath.Join(s.Cfg.CacheDir, safeBase(cat), safeBase(name))
-	var all []string
-	if len(explicit) > 0 {
-		for _, f := range explicit {
-			b := safeBase(f)
-			if b != "" {
-				all = append(all, filepath.Join(dir, b))
-			}
-		}
-	} else {
-		ents, _ := os.ReadDir(dir)
-		for _, e := range ents {
-			if !e.IsDir() && strings.HasSuffix(strings.ToLower(e.Name()), ".mp4") {
-				all = append(all, filepath.Join(dir, e.Name()))
-			}
-		}
+// expClip 是一段待导出的片段: 本地 stage 路径 + 机位 + 时间戳(用于排序)。
+type expClip struct {
+	Path string
+	Cam  string
+	TS   string
+}
+
+func tsOfClip(fn string) string {
+	base := strings.TrimSuffix(filepath.Base(fn), filepath.Ext(fn))
+	if len(base) >= 19 {
+		return base[:19]
 	}
+	return base
+}
+
+// eventClips 解析事件导出片段: 优先用前端明确点选的 files(按时间排序),
+// 否则按事件索引里的机位过滤。车机原片只在 exFAT 镜像里时 materialize 到 stage。
+func (s *Server) eventClips(cat, name string, cams []string, explicit []string) []expClip {
 	if len(cams) == 0 {
 		cams = camOrder
 	}
 	want := map[string]bool{}
 	for _, c := range cams {
-		want[c] = true
-	}
-	var out []string
-	for _, p := range all {
-		if _, err := os.Stat(p); err != nil {
-			continue
+		if c != "" {
+			want[c] = true
 		}
-		c := camOfFile(p)
-		if c != "" && !want[c] {
-			continue
-		}
-		out = append(out, p)
 	}
-	sort.Strings(out)
+	seen := map[string]bool{}
+	var out []expClip
+	add := func(fn, cam string) {
+		if fn == "" || seen[fn] {
+			return
+		}
+		if cam == "" {
+			cam = camOfFile(fn)
+		}
+		if cam != "" && !want[cam] {
+			return
+		}
+		fp, err := s.materialize("/media/" + cat + "/" + name + "/" + fn)
+		if err != nil || fp == "" {
+			return
+		}
+		seen[fn] = true
+		out = append(out, expClip{Path: fp, Cam: cam, TS: tsOfClip(fn)})
+	}
+	for _, f := range explicit {
+		add(safeBase(f), "")
+	}
+	if len(out) == 0 && s.Scanner != nil {
+		for _, ev := range s.Scanner.Events(false)[cat] {
+			if ev.Name != name {
+				continue
+			}
+			for _, v := range ev.Videos {
+				add(v.F, v.Cam)
+			}
+			break
+		}
+	}
+	ci := map[string]int{}
+	for i, c := range camOrder {
+		ci[c] = i
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].TS != out[j].TS {
+			return out[i].TS < out[j].TS
+		}
+		return ci[out[i].Cam] < ci[out[j].Cam]
+	})
 	return out
 }
 
+func clipPaths(clips []expClip) []string {
+	out := make([]string, 0, len(clips))
+	for _, c := range clips {
+		out = append(out, c.Path)
+	}
+	return out
+}
+
+func (s *Server) eventFiles(cat, name string, cams []string, explicit []string) []string {
+	return clipPaths(s.eventClips(cat, name, cams, explicit))
+}
+
+
+// qualityWidth 返回目标宽度, 0 表示保持原分辨率。
 func qualityWidth(q string) int {
 	switch q {
 	case "1080p":
@@ -358,45 +425,307 @@ func qualityWidth(q string) int {
 	return 0
 }
 
-func layoutFor(n int) string {
-	switch n {
-	case 1:
-		return "0_0"
-	case 2:
-		return "0_0|w0_0"
-	case 3:
-		return "0_0|w0_0|w0+w1_0"
-	case 4:
-		return "0_0|w0_0|0_h0|w0_h0"
-	case 5:
-		return "0_0|w0_0|w0+w1_0|0_h0|w0_h0"
-	default:
-		return "0_0|w0_0|w0+w1_0|0_h0|w0_h0|w0+w1_h0"
+// colsFor 返回格阵列数: 1 路单列, 2~4 路两列, 5~6 路三列。
+func colsFor(n int) int {
+	if n <= 1 {
+		return 1
 	}
+	if n <= 4 {
+		return 2
+	}
+	return 3
 }
 
-func (s *Server) buildExport(inputs []string, out string, q string, wm bool, job *exportJob) error {
+func layoutFor(n int) string {
+	if n <= 0 {
+		return "0_0"
+	}
+	cols := colsFor(n)
+	cells := make([]string, 0, n)
+	for i := 0; i < n; i++ {
+		// xstack 的 layout 表达式里不能用 "1*w0": 会被当成单个乘子解析,
+		// 所有格子塌到 (0,0) 合成尺寸只剩一格。必须写成 w0、w0+w0。
+		x, y := "0", "0"
+		if c := i % cols; c > 0 {
+			x = strings.TrimPrefix(strings.Repeat("w0+", c), "+")
+			x = strings.TrimSuffix(x, "+")
+		}
+		if r := i / cols; r > 0 {
+			y = strings.Repeat("h0+", r)
+			y = strings.TrimSuffix(y, "+")
+		}
+		cells = append(cells, x+"_"+y)
+	}
+	return strings.Join(cells, "|")
+}
+
+// writeConcatList 写 ffmpeg concat demuxer 清单, 把同一机位的多分钟片段按时间顺序接成一条。
+func writeConcatList(inputs []string) (string, error) {
+	f, err := os.CreateTemp("", "tslconcat-*.txt")
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	var b strings.Builder
+	for _, p := range inputs {
+		b.WriteString("file '" + strings.ReplaceAll(p, "'", "'\\''") + "'\n")
+	}
+	if _, err := f.WriteString(b.String()); err != nil {
+		os.Remove(f.Name())
+		return "", err
+	}
+	return f.Name(), nil
+}
+
+func (s *Server) buildExport(inputs []string, out string, q string, wm bool, job *exportJob, cat, name string, concat bool, total float64) error {
 	if len(inputs) == 0 {
 		return fmt.Errorf("没有可导出的片段")
 	}
-	w := qualityWidth(q)
-	if len(inputs) == 1 && !wm {
-		args := []string{"-y", "-i", inputs[0], "-map", "0:v:0", "-map", "0:a?",
-			"-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p"}
-		if w > 0 {
-			args = append(args, "-vf", fmt.Sprintf("scale=%d:-2", w))
+	if concat && len(inputs) > 1 {
+		lf, err := writeConcatList(inputs)
+		if err != nil {
+			return err
 		}
-		args = append(args, "-movflags", "+faststart", out)
-		return s.runFFmpeg(args, job, 0)
+		defer os.Remove(lf)
+		inputs = []string{lf}
 	}
-	args := []string{"-y"}
+	// 水印: 设备 ffmpeg 无 drawtext, 先出无水印片再烧遥测 ASS 字幕 (旧 Python 同款行车信息条);
+	// ASS 烧录失败才回退静态 PNG 叠图 (事件时间+地点)。
+	if wm {
+		frames, t0, meta := s.exportTel(cat, name, inputs)
+		loc := wmLoc(meta)
+		tmp := out + ".nowm.mp4"
+		built := false
+		if bin, ok := s.exportHW(); ok {
+			if err := s.buildExportHW(bin, inputs, tmp, q, job, concat, total); err == nil {
+				built = true
+			} else {
+				log.Printf("硬编导出失败, 回退 CPU: %v", err)
+				_ = os.Remove(tmp)
+			}
+		}
+		if !built {
+			if err := s.buildExportCPU(inputs, tmp, q, false, job, concat, total); err != nil {
+				_ = os.Remove(tmp)
+				return err
+			}
+		}
+		if err := s.burnWMTelemetry(tmp, out, frames, t0, loc, job); err == nil {
+			_ = os.Remove(tmp)
+			job.setPct(100)
+			return nil
+		} else {
+			log.Printf("遥测水印烧录失败, 回退静态水印: %v", err)
+		}
+		ds := "TSL哨兵云"
+		if !t0.IsZero() {
+			ds = t0.Format("2006-01-02 15:04:05")
+		}
+		png, err := s.watermarkPNG(ds + " " + loc)
+		if err != nil {
+			_ = os.Remove(tmp)
+			return err
+		}
+		err = s.burnWM(tmp, out, png, job)
+		os.Remove(png)
+		os.Remove(tmp)
+		return err
+	}
+	// 无水印优先 VPU：硬解 + RGA 缩放 + 硬编，
+	// 实测十倍速于软解软编（10 秒内容 4 秒 vs 18 秒）。
+	if !wm {
+		if bin, ok := s.exportHW(); ok {
+			if err := s.buildExportHW(bin, inputs, out, q, job, concat, total); err == nil {
+				job.setPct(100)
+				return nil
+			} else {
+				log.Printf("硬编导出失败, 回退 CPU: %v", err)
+				_ = os.Remove(out)
+			}
+		}
+	}
+	err := s.buildExportCPU(inputs, out, q, wm, job, concat, total)
+	if err == nil {
+		job.setPct(100)
+	}
+	return err
+}
+
+// buildExportHW：所有输入硬解到 drm_prime，RGA 缩放到格阵，hwdownload 后 xstack 拼接，最后硬编。
+// 导出码率按目标宽度走, 360p 也给 6M 会白白把 60s 视频撑成 45MB。
+func qualityBitrate(q string) string {
+	switch q {
+	case "1080p":
+		return "5M"
+	case "720p":
+		return "4M"
+	case "480p":
+		return "2M"
+	}
+	return "1200k"
+}
+
+func (s *Server) buildExportHW(bin string, inputs []string, out string, q string, job *exportJob, concat bool, total float64) error {
+	w := qualityWidth(q)
+	br := qualityBitrate(q)
+	args := []string{"-hide_banner", "-loglevel", "error", "-y"}
 	for _, p := range inputs {
+		args = append(args, "-hwaccel", "rkmpp", "-hwaccel_output_format", "drm_prime",
+			"-probesize", "32768", "-analyzeduration", "0")
+		if concat {
+			args = append(args, "-f", "concat", "-safe", "0")
+		}
 		args = append(args, "-i", p)
 	}
 	var fc []string
+	if len(inputs) == 1 {
+		if w > 0 {
+			fc = append(fc, fmt.Sprintf("[0:v]scale_rkrga=w=%d:h=-2:force_original_aspect_ratio=disable:reset_sar=1,hwdownload,format=nv12,setsar=1[v0]", w))
+		} else {
+			fc = append(fc, "[0:v]hwdownload,format=nv12,setsar=1[v0]")
+		}
+		fc = append(fc, "[v0]null[vout]")
+	} else {
+		cols := colsFor(len(inputs))
+		cellW := 480
+		if w > 0 {
+			cellW = (w / cols) &^ 1
+		}
+		cellH := 270
+		if ww, hh := s.probeWH(inputs[0]); ww > 0 && hh > 0 {
+			v := int(float64(cellW)*float64(hh)/float64(ww) + 0.5)
+			v -= v % 2
+			if v >= 2 {
+				cellH = v
+			}
+		}
+		for i := range inputs {
+			fc = append(fc, fmt.Sprintf("[%d:v]scale_rkrga=w=%d:h=%d:force_original_aspect_ratio=disable:reset_sar=1,hwdownload,format=nv12,setsar=1[v%d]",
+				i, cellW, cellH, i))
+		}
+		labels := ""
+		for i := range inputs {
+			labels += fmt.Sprintf("[v%d]", i)
+		}
+		// 少一路(车机某路没写盘)时格阵留空位, fill=black 补黑;
+		// rkmpp 版 ffmpeg 没有 lavfi/color, 不能用补输入的办法。
+		// 多路导出按 12fps 出片: 车机 36fps 全帧硬编会拖到 2x 实时, 降到 12fps 后 60s 内容约 75s 出片。
+		fc = append(fc, fmt.Sprintf("%sxstack=inputs=%d:layout=%s:fill=black,fps=12[vout]",
+			labels, len(inputs), layoutFor(len(inputs))))
+	}
+	args = append(args, "-filter_complex", strings.Join(fc, ";"), "-map", "[vout]", "-map", "0:a?",
+		"-c:v", "h264_rkmpp", "-rc_mode", "1", "-b:v", br, "-maxrate", br, "-bufsize", "12M",
+		"-g", "24", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart",
+		"-progress", "pipe:1", "-nostats", out)
+	return s.runFFmpegBin(bin, args, job, total)
+}
+
+// watermarkPNG 用设备上的中文字体把水印文字渲染成半透明黑底白字 PNG,
+// 交给 ffmpeg overlay 叠图; 不依赖 drawtext(设备两个 ffmpeg 都没编 freetype)。
+func (s *Server) watermarkPNG(txt string) (string, error) {
+	fp := s.findFont()
+	if fp == "" {
+		return "", fmt.Errorf("设备缺少中文字体, 水印烧不进去: 请先在设置里安装字体")
+	}
+	raw, err := os.ReadFile(fp)
+	if err != nil {
+		return "", err
+	}
+	var f *opentype.Font
+	if strings.HasSuffix(strings.ToLower(fp), ".ttc") {
+		cf, err2 := opentype.ParseCollection(raw)
+		if err2 != nil || cf.NumFonts() == 0 {
+			return "", fmt.Errorf("字体解析失败: %v", err2)
+		}
+		f, err2 = cf.Font(0)
+		if err2 != nil {
+			return "", fmt.Errorf("字体解析失败: %v", err2)
+		}
+	} else {
+		f, err = opentype.Parse(raw)
+		if err != nil {
+			return "", fmt.Errorf("字体解析失败: %v", err)
+		}
+	}
+	face, err := opentype.NewFace(f, &opentype.FaceOptions{Size: 28, DPI: 72, Hinting: font.HintingFull})
+	if err != nil {
+		return "", err
+	}
+	defer face.Close()
+	m := face.Metrics()
+	pad := 8
+	w := int((font.MeasureString(face, txt) + fixed.I(2*pad)) / 64)
+	h := int((m.Ascent+m.Descent)/64) + 2*pad
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	draw.Draw(img, img.Bounds(), &image.Uniform{color.RGBA{0, 0, 0, 0x88}}, image.Point{}, draw.Src)
+	d := &font.Drawer{Dst: img, Src: image.White, Face: face,
+		Dot: fixed.P(pad, pad+int(m.Ascent/64))}
+	d.DrawString(txt)
+	tf, err := os.CreateTemp("", "tslwm-*.png")
+	if err != nil {
+		return "", err
+	}
+	defer tf.Close()
+	if err := png.Encode(tf, img); err != nil {
+		os.Remove(tf.Name())
+		return "", err
+	}
+	return tf.Name(), nil
+}
+
+// burnWM 把水印 PNG 叠到已合成的片子上(单路 CPU 转码, 比多路软解快一个量级)。
+func (s *Server) burnWM(src, out, png string, job *exportJob) error {
+	args := []string{"-hide_banner", "-loglevel", "error", "-y", "-i", src, "-i", png,
+		"-filter_complex", "[0:v][1:v]overlay=20:main_h-overlay_h-20[v]",
+		"-map", "[v]", "-map", "0:a?",
+		"-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+		"-c:a", "aac", "-movflags", "+faststart", out}
+	return s.runFFmpeg(args, job, 0)
+}
+
+func (s *Server) probeWH(path string) (int, int) {
+	out, err := exec.Command(s.Cfg.FFprobe, "-v", "error", "-select_streams", "v:0",
+		"-show_entries", "stream=width,height", "-of", "csv=p=0", path).Output()
+	if err != nil {
+		return 0, 0
+	}
+	parts := strings.Split(strings.TrimSpace(string(out)), ",")
+	if len(parts) < 2 {
+		return 0, 0
+	}
+	w, _ := strconv.Atoi(strings.TrimSpace(parts[0]))
+	h, _ := strconv.Atoi(strings.TrimSpace(parts[1]))
+	return w, h
+}
+
+func (s *Server) buildExportCPU(inputs []string, out string, q string, wm bool, job *exportJob, concat bool, total float64) error {
+	w := qualityWidth(q)
+	if len(inputs) == 1 && !wm {
+		args := []string{"-y"}
+		if concat {
+			args = append(args, "-f", "concat", "-safe", "0")
+		}
+		args = append(args, "-i", inputs[0], "-map", "0:v:0", "-map", "0:a?",
+			"-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p")
+		if w > 0 {
+			args = append(args, "-vf", fmt.Sprintf("scale=%d:-2", w))
+		}
+		args = append(args, "-movflags", "+faststart", "-progress", "pipe:1", "-nostats", out)
+		return s.runFFmpeg(args, job, total)
+	}
+	args := []string{"-y"}
+	for _, p := range inputs {
+		if concat {
+			args = append(args, "-f", "concat", "-safe", "0")
+		}
+		args = append(args, "-i", p)
+	}
+	var fc []string
+	cols := colsFor(len(inputs))
+	ew := (w / cols) &^ 1 // yuv420p 要求偶数宽: 480p 两列 426, 三列 284
 	for i := range inputs {
 		if w > 0 {
-			fc = append(fc, fmt.Sprintf("[%d:v]scale=%d:-2,setsar=1[v%d]", i, w/2, i))
+			fc = append(fc, fmt.Sprintf("[%d:v]scale=%d:-2,setsar=1[v%d]", i, ew, i))
 		} else {
 			fc = append(fc, fmt.Sprintf("[%d:v]scale=480:270,setsar=1[v%d]", i, i))
 		}
@@ -408,28 +737,67 @@ func (s *Server) buildExport(inputs []string, out string, q string, wm bool, job
 	if len(inputs) == 1 {
 		fc = append(fc, fmt.Sprintf("%snull[vout]", labels))
 	} else {
-		fc = append(fc, fmt.Sprintf("%sxstack=inputs=%d:layout=%s[vout]", labels, len(inputs), layoutFor(len(inputs))))
+		fc = append(fc, fmt.Sprintf("%sxstack=inputs=%d:layout=%s:fill=black[vout]", labels, len(inputs), layoutFor(len(inputs))))
 	}
 	if wm {
-		font := s.findFont()
-		if font == "" {
-			return fmt.Errorf("设备缺少中文字体, 水印烧不进去: 请先在设置里安装字体")
+		png, err := s.watermarkPNG("TSL哨兵云 " + time.Now().Format("2006-01-02 15:04:05"))
+		if err != nil {
+			return err
 		}
-		txt := "TSL哨兵云 " + time.Now().Format("2006-01-02 15:04:05")
-		fc = append(fc, fmt.Sprintf("[vout]drawtext=fontfile='%s':text='%s':x=20:y=h-56:fontsize=28:fontcolor=white:box=1:boxcolor=0x00000088[vwm]",
-			strings.ReplaceAll(font, "'", ""), txt))
+		defer os.Remove(png)
+		args = append(args, "-i", png)
+		fc = append(fc, fmt.Sprintf("[vout][%d:v]overlay=20:main_h-overlay_h-20[vwm]", len(inputs)))
 		args = append(args, "-filter_complex", strings.Join(fc, ";"), "-map", "[vwm]", "-map", "0:a?")
 	} else {
 		args = append(args, "-filter_complex", strings.Join(fc, ";"), "-map", "[vout]", "-map", "0:a?")
 	}
 	args = append(args, "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p",
-		"-c:a", "aac", "-movflags", "+faststart", out)
-	return s.runFFmpeg(args, job, 0)
+		"-c:a", "aac", "-movflags", "+faststart", "-progress", "pipe:1", "-nostats", out)
+	return s.runFFmpeg(args, job, total)
+}
+
+// insertBefore 在 args 里把一段编码参数插到 "-c:a" 之前（拿不到就追加到末尾前）。
+func insertBefore(args []string, marker string, items ...string) []string {
+	idx := -1
+	for i, v := range args {
+		if v == marker {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return append(args, items...)
+	}
+	out := make([]string, 0, len(args)+len(items))
+	out = append(out, args[:idx]...)
+	out = append(out, items...)
+	out = append(out, args[idx:]...)
+	return out
+}
+
+// exportHW 返回硬编 ffmpeg 路径；不可用则 false。
+func (s *Server) exportHW() (string, bool) {
+	if s.Comp == nil || !s.Comp.HW() {
+		return "", false
+	}
+	return s.Comp.HWBin(), true
+}
+
+func (s *Server) runFFmpegBin(bin string, args []string, job *exportJob, totalSec float64) error {
+	return s.runFFmpegWith(bin, args, job, totalSec)
 }
 
 func (s *Server) runFFmpeg(args []string, job *exportJob, totalSec float64) error {
-	cmd := exec.Command(s.Cfg.FFmpeg, args...)
-	cmd.Env = os.Environ()
+	return s.runFFmpegWith(s.Cfg.FFmpeg, args, job, totalSec)
+}
+
+func (s *Server) runFFmpegWith(bin string, args []string, job *exportJob, totalSec float64) error {
+	return s.runFFmpegEnv(bin, args, job, totalSec, nil)
+}
+
+func (s *Server) runFFmpegEnv(bin string, args []string, job *exportJob, totalSec float64, extra []string) error {
+	cmd := exec.Command(bin, args...)
+	cmd.Env = append(os.Environ(), extra...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
@@ -479,14 +847,40 @@ func ffprobeDur(ffprobe string, files []string) float64 {
 	return total
 }
 
+// ffprobeDurMin 取最短片段时长: 多机位格阵出片到最短一路就结束, 进度分母要用它。
+func ffprobeDurMin(ffprobe string, files []string) float64 {
+	min := 0.0
+	for _, f := range files {
+		out, err := exec.Command(ffprobe, "-v", "error", "-show_entries", "format=duration",
+			"-of", "default=nw=1:nk=1", f).Output()
+		if err == nil {
+			v, _ := strconv.ParseFloat(strings.TrimSpace(string(out)), 64)
+			if v > 0 && (min == 0 || v < min) {
+				min = v
+			}
+		}
+	}
+	return min
+}
+
 func (s *Server) startExport(cat, name string, cams []string, files []string, wm bool, q string, push bool, title string) *exportJob {
 	job := s.jobAdd(title, push)
 	go func() {
-		inputs := s.eventFiles(cat, name, cams, files)
-		if len(inputs) == 0 {
+		clips := s.eventClips(cat, name, cams, files)
+		if len(clips) == 0 {
 			job.set("error", 0, "没有可导出的片段", "")
 			return
 		}
+		inputs := clipPaths(clips)
+		// 同一机位的多分钟片段按时间顺序拼接; 多机位才是格阵
+		concat := true
+		for _, c := range clips[1:] {
+			if c.Cam != clips[0].Cam {
+				concat = false
+				break
+			}
+		}
+		concat = concat && len(clips) > 1
 		s.libEnsure()
 		base := safeBase(name)
 		if base == "" {
@@ -498,22 +892,61 @@ func (s *Server) startExport(cat, name string, cams []string, files []string, wm
 		}
 		out := filepath.Join(s.Cfg.LibDir, fn)
 		dur := ffprobeDur(s.Cfg.FFprobe, inputs)
-		if err := s.buildExport(inputs, out, q, wm, job); err != nil {
+		if !concat {
+			if m := ffprobeDurMin(s.Cfg.FFprobe, inputs); m > 0 {
+				dur = m
+			}
+		}
+		if err := s.buildExport(inputs, out, q, wm, job, cat, name, concat, dur); err != nil {
 			job.set("error", 0, err.Error(), "")
 			return
 		}
 		si, _ := os.Stat(out)
+		// 进度用的 total 是各输入时长之和; 多机位格阵实际出片取最短一路,
+		// meta/卡片里的时长必须回读成品, 否则会把 60s 的格阵写成 298s。
+		outDur := ffprobeDur(s.Cfg.FFprobe, []string{out})
+		if outDur <= 0 {
+			outDur = dur
+		}
+		dur = outDur
 		meta := map[string]any{"f": fn, "name": strings.ReplaceAll(base, "_", " "), "ts": time.Now().Unix(),
 			"cams": cams, "dur": int(dur + 0.5), "size": si.Size(), "cat": cat, "q": q}
 		data, _ := json.Marshal(meta)
 		_ = os.WriteFile(filepath.Join(s.Cfg.LibDir, strings.TrimSuffix(fn, ".mp4")+".meta.json"), data, 0o644)
 		job.set("done", 100, "", fn)
 		if push {
-			link := ""
-			if base := strings.TrimRight(strVal(s.notifyLoad()["public_url"]), "/"); base != "" {
-				link = base + "/api/library/dl?f=" + url.QueryEscape(fn)
+			loc := "位置未知"
+			for _, ev := range s.Scanner.Events(false)[cat] {
+				if ev.Name == name {
+					loc = locCN(ev.Meta)
+					break
+				}
 			}
-			_ = s.feishuSendText("TSL哨兵云 合成完成：" + strings.ReplaceAll(base, "_", " ") + "\n" + link)
+			// 封面抽一帧上传一次: 卡片缩略图 + 视频消息封面共用
+			imgKey := ""
+			jpg := filepath.Join(os.TempDir(), fmt.Sprintf("tfc-c-%d.jpg", time.Now().UnixNano()))
+			if exec.Command("/usr/local/bin/ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+				"-ss", "0.5", "-i", out, "-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "3", jpg).Run() == nil {
+				if k, err := s.feishuUpload(jpg, "image", 0); err == nil {
+					imgKey = k
+				}
+				os.Remove(jpg)
+			}
+			if cerr := s.feishuSendCard(s.compositeCard(fn, cams, int(dur+0.5), si.Size(), loc, time.Now().Unix(), cat, name, imgKey)); cerr != nil {
+				log.Printf("飞书合成卡片失败: %v", cerr)
+			}
+			if err := s.feishuSendVideo(out, int(dur+0.5), imgKey); err != nil {
+				// 视频发不出去(超上限等)才兜底发链接文字
+				log.Printf("飞书视频推送失败, 改发链接: %v", err)
+				link := ""
+				if base := strings.TrimRight(strVal(s.notifyLoad()["public_url"]), "/"); base != "" {
+					link = base + "/api/library/dl?f=" + url.QueryEscape(fn)
+				}
+				_ = s.feishuSendText("TSL哨兵云 合成完成：" + strings.ReplaceAll(base, "_", " ") + "\n" + link)
+				s.notifySaveLast(false, "视频推送失败(已发链接): "+err.Error())
+			} else {
+				s.notifySaveLast(true, "合成视频已推送飞书 "+base)
+			}
 		}
 	}()
 	return job
@@ -627,11 +1060,20 @@ func (s *Server) exportStream(w http.ResponseWriter, r *http.Request) {
 	if q == "" {
 		q = "orig"
 	}
-	inputs := s.eventFiles(cat, name, cams, nil)
-	if len(inputs) == 0 {
+	clips := s.eventClips(cat, name, cams, nil)
+	if len(clips) == 0 {
 		writeJSON(w, 404, map[string]any{"ok": false, "msg": "没有可导出的片段"})
 		return
 	}
+	inputs := clipPaths(clips)
+	concat := true
+	for _, c := range clips[1:] {
+		if c.Cam != clips[0].Cam {
+			concat = false
+			break
+		}
+	}
+	concat = concat && len(clips) > 1
 	tmp, err := os.CreateTemp(s.Cfg.CompPartDir, "export-*.mp4")
 	if err != nil {
 		tmp, _ = os.CreateTemp("", "export-*.mp4")
@@ -642,7 +1084,7 @@ func (s *Server) exportStream(w http.ResponseWriter, r *http.Request) {
 	}
 	tmp.Close()
 	defer os.Remove(tmp.Name())
-	if err := s.buildExport(inputs, tmp.Name(), q, false, nil); err != nil {
+	if err := s.buildExport(inputs, tmp.Name(), q, false, nil, cat, name, concat, ffprobeDur(s.Cfg.FFprobe, inputs)); err != nil {
 		writeJSON(w, 500, map[string]any{"ok": false, "msg": err.Error()})
 		return
 	}
@@ -844,6 +1286,10 @@ func (s *Server) fontInfo(w http.ResponseWriter, r *http.Request) {
 func (s *Server) fontDownload(w http.ResponseWriter, r *http.Request) {
 	_ = os.MkdirAll(s.fontDir(), 0o755)
 	dst := filepath.Join(s.fontDir(), "NotoSansSC.ttf")
+	if st, err := os.Stat(dst); err == nil && st.Size() > 2<<20 {
+		writeJSON(w, 200, map[string]any{"ok": true, "msg": "字体已安装，无需重复下载"})
+		return
+	}
 	srcs := []string{
 		"https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/notosanssc/NotoSansSC%5Bwght%5D.ttf",
 		"https://gcore.jsdelivr.net/gh/google/fonts@main/ofl/notosanssc/NotoSansSC%5Bwght%5D.ttf",

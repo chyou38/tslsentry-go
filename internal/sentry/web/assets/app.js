@@ -134,12 +134,47 @@ applyStyle(savedStyle());
 })();
 /* ---------- 打开视频偏好: 默认视角 + 自动播放 (个性化→界面与播放, 服务端存 settings.json) ---------- */
 let OPEN_VIEW = 'all', OPEN_AUTOPLAY = true;
+/* 老车模式: 只有前视/后视/左B柱/右B柱四路的老车型, 隐藏六路全景与前翼视角 */
+let OLD_CAR = false;
+const OLD_CAR_HIDE = ['all', 'left_pillar', 'right_pillar'];
+function applyOldCar() {
+  const bAll = document.getElementById('ovall');
+  if (bAll) bAll.style.display = OLD_CAR ? 'none' : '';
+  const sv = document.getElementById('open-view');
+  if (sv) {
+    Array.from(sv.options).forEach(o => { o.hidden = OLD_CAR && OLD_CAR_HIDE.indexOf(o.value) >= 0; });
+    if (OLD_CAR && OLD_CAR_HIDE.indexOf(sv.value) >= 0) sv.value = 'quad';
+  }
+  const pm = document.getElementById('play-mode');
+  if (pm) {
+    const oA = pm.querySelector('option[value="auto"]'), oN = pm.querySelector('option[value="native"]');
+    if (oA) oA.textContent = OLD_CAR ? '自动 (局域网四路原生 / 远程服务端合成)' : '自动 (局域网六路原生 / 远程服务端合成)';
+    if (oN) oN.textContent = OLD_CAR ? '四路原生' : '六路原生';
+  }
+  if (OLD_CAR) {
+    if (OLD_CAR_HIDE.indexOf(ovCamSel) >= 0) ovCamSel = 'quad';
+    if (liveCam === '__all' || liveCam === 'left_pillar' || liveCam === 'right_pillar') liveCam = '__quad';
+  }
+}
+function setOldCar(b) {
+  OLD_CAR = !!b;
+  try { fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ old_car: OLD_CAR }) }).catch(() => {}); } catch (e) {}
+  if (OLD_CAR && OLD_CAR_HIDE.indexOf(OPEN_VIEW) >= 0) { setOpenView('quad'); }
+  applyOldCar();
+  if (ovEv) { ovBuildGrid(ovEv, ovClipIx); ovRenderCams(ovEv); }
+  if (liveEv) renderLive(liveEv);
+  try { toast(OLD_CAR ? '老车模式已开启: 只显示四路' : '老车模式已关闭'); } catch (e) {}
+}
 function loadOpenPrefs() {
   fetch('/api/settings', { cache: 'no-store' }).then(r => r.json()).then(j => {
     if (j && j.open_view) OPEN_VIEW = j.open_view;
     if (j && typeof j.open_autoplay === 'boolean') OPEN_AUTOPLAY = j.open_autoplay;
+    if (j && typeof j.old_car === 'boolean') OLD_CAR = j.old_car;
     const sv = document.getElementById('open-view'); if (sv) sv.value = OPEN_VIEW;
     const ca = document.getElementById('open-autoplay'); if (ca) ca.checked = OPEN_AUTOPLAY;
+    const oc = document.getElementById('old-car'); if (oc) oc.checked = OLD_CAR;
+    applyOldCar();
   }).catch(() => {});
 }
 function setOpenView(v) {
@@ -563,14 +598,14 @@ const EMPTY_HTML = document.getElementById('empty').innerHTML;
 /* Model 3/Y (HW3) 只有 4 路: front / back / left_repeater / right_repeater
    Model S/X 与 HW4 车型才有 6 路 (含 left_pillar / right_pillar)
    页面按每个事件实际的文件数自适应, 不写死路数 */
-const CAM_NAME = { front:'前视', back:'后视', left_repeater:'左B柱', right_repeater:'右B柱',
-                   left_pillar:'左前翼', right_pillar:'右前翼' };
+const CAM_NAME = { front:'前视', back:'后视', left_repeater:'左前翼', right_repeater:'右前翼',
+                   left_pillar:'左B柱', right_pillar:'右B柱' };
 /* 排列顺序按「位置成对」：
-   4 路(3/Y)      第1排 前视 后视 / 第2排 左B柱 右B柱
+   4 路(3/Y)      第1排 前视 后视 / 第2排 左前翼 右前翼
    6 路(S/X,HW4)  第1排 左前翼 前视 右前翼 / 第2排 左B柱 后视 右B柱
    这样左右对称, 前后同一排, 一眼能看出方位 */
 const CAM_ORDER_4 = ['front','back','left_repeater','right_repeater','left_pillar','right_pillar'];
-const CAM_ORDER_6 = ['left_pillar','front','right_pillar','left_repeater','back','right_repeater'];
+const CAM_ORDER_6 = ['left_repeater','front','right_repeater','left_pillar','back','right_pillar'];
 function camLabel(c) { return t(CAM_NAME[c] || c || '画面'); }
 function fmtFull(n) {
   const m = (n || '').match(/^(\d{4})-(\d{2})-(\d{2})_(\d{2})-(\d{2})/);
@@ -1135,6 +1170,7 @@ function ovOpen(ev) {
   ovStickTop();
   ovEv = ev;
   ovCamSel = OPEN_VIEW || 'all';
+  if (OLD_CAR && OLD_CAR_HIDE.indexOf(ovCamSel) >= 0) ovCamSel = 'quad';
   ovTL = { n: 0, dur: 0 };
   ovPendingSeek = null;
   const vt = document.getElementById('ovt');
@@ -1165,6 +1201,10 @@ function ovPickVids(ev, ix) {
   const groups = groupVideos((ev && ev.videos) || []);
   const g = groups.length ? (groups[ix || 0] || groups[groups.length - 1]) : null;
   let src = g ? g.vids : ((ev && ev.videos) || []);
+  if (OLD_CAR) {
+    src = src.filter(v => v.cam !== 'left_pillar' && v.cam !== 'right_pillar');
+    if (ovCamSel === 'all') ovCamSel = 'quad';
+  }
   if (ovCamSel === 'quad') {
     /* 四路全景: 1前视 2左B柱 3后视 4右B柱, 按 2x2 从左上到右下数 */
     const want = ['front', 'left_repeater', 'back', 'right_repeater'];
@@ -1425,8 +1465,9 @@ function ovRenderCams(ev) {
   const groups = groupVideos((ev && ev.videos) || []);
   const base = groups.length ? groups[Math.min(ovClipIx, groups.length - 1)].vids
                              : ((ev && ev.videos) || []);
-  const vs = camSort(base.slice());
+  const vs = camSort(base.slice()).filter(v => !OLD_CAR || (v.cam !== 'left_pillar' && v.cam !== 'right_pillar'));
   const bAll = document.getElementById('ovall'), bQuad = document.getElementById('ovquad');
+  if (bAll) bAll.style.display = OLD_CAR ? 'none' : '';
   if (vs.length < 2) {
     el.innerHTML = ''; el.classList.remove('show');
     if (bAll) { bAll.classList.remove('on'); bAll.disabled = true; }
@@ -1440,6 +1481,7 @@ function ovRenderCams(ev) {
 }
 function ovCam(c) {
   ovCamSel = c || 'all';
+  if (OLD_CAR && OLD_CAR_HIDE.indexOf(ovCamSel) >= 0) ovCamSel = 'quad';
   if (ovEv) ovBuildGrid(ovEv, ovClipIx);
 }
 /* 点下载: 直接生成/复用六路合成并下载 mp4, 不再跳进播放器详情 */
@@ -2560,10 +2602,10 @@ async function refreshLive() {
   const dot = document.getElementById('livedot'), txt = document.getElementById('livetxt');
   if (live.running) {
     dot.style.background = '#4cc38a';
-    txt.textContent = t('实时缓存');
+    if (txt) txt.textContent = t('实时缓存');
   } else {
     dot.style.background = '#e8443f';
-    txt.textContent = t('缓存服务未运行');
+    if (txt) txt.textContent = t('缓存服务未运行');
   }
   // 存储卡: 默认只显示虚拟U盘, 点右下角小箭头再展开缓存区/总占用
   const sw = document.getElementById('storwrap');  const dk = live.disk;
@@ -2589,14 +2631,14 @@ async function refreshLive() {
     const vu = document.getElementById('storvusb');
     if (vu) vu.title = t('车机 U 盘里已写入的数据 / 车机看到的容量');
     // 缓存区: 已缓存 / 用户分配额度; 未设额度才回退到已缓存+盘剩余
-    /* 数据盘占用卡: 统一显示「容量 / 实际占用」, 实际占用扣掉虚拟U盘镜像, 不被镜像撑成 90%+ */
+    /* 数据盘占用卡: 统一显示「实际占用 / 容量」, 实际占用扣掉虚拟U盘镜像, 不被镜像撑成 90%+ */
     const xfsUsed = dk.disk_file_used != null ? dk.disk_file_used : dk.disk_used;
     const xfsTotal = dk.disk_area_total != null ? dk.disk_area_total : dk.disk_total;
     const xfsSet = (id, bar) => {
       const v = document.getElementById(id);
       if (!v) return;
       const pct = xfsTotal ? Math.min(100, (xfsUsed * 100 / xfsTotal)) : 0;
-      v.textContent = fsz(xfsTotal || 0) + ' / ' + fsz(xfsUsed || 0) + ' · ' + pct.toFixed(1) + '%';
+      v.textContent = fsz(xfsUsed || 0) + ' / ' + fsz(xfsTotal || 0) + ' · ' + pct.toFixed(1) + '%';
       const b = document.getElementById(bar);
       if (b) { b.style.width = pct.toFixed(1) + '%'; b.style.background = storColor(pct); }
     };
@@ -2642,6 +2684,19 @@ async function refreshLive() {
     }
   } else {
     sw.style.display = 'none';
+  }
+  /* 顶栏系统状态+网速 chip (设置→存储与系统状态 可开关) */
+  const ts = document.getElementById('topstat');
+  if (ts) {
+    const on = localStorage.getItem('tsf_topstat') !== '0';
+    ts.style.display = on ? 'inline-flex' : 'none';
+    if (on) {
+      const sy2 = live.sys || {};
+      const tp2 = sy2.cpu_temp != null ? Math.round(sy2.cpu_temp) + '°C' : '—';
+      const cp2 = sy2.cpu_pct != null ? sy2.cpu_pct + '%' : '—';
+      ts.innerHTML = '<span>' + tp2 + '</span><span class="ts-cpu">CPU ' + cp2 +
+        '</span><span>↓' + fmtRate(sy2.net_rx) + '<span class="ts-tx"> ↑' + fmtRate(sy2.net_tx) + '</span></span>';
+    }
   }
   await pEv;   // syncEvents 内部已经按签名变化重绘, 这里不再重复处理
 }
@@ -3079,12 +3134,12 @@ async function pollDataDisk() {
     const d = await r.json();
     const fsz = n => n >= 1073741824 ? (n / 1073741824).toFixed(1) + 'GB' : Math.round(n / 1048576) + 'MB';
     const pctOf = (a, b) => (b > 0 ? Math.round(a * 100 / b) + '%' : '-');
-    /* 数据盘按「分区容量 / 实际占用」显示：实际占用扣掉虚拟U盘镜像, 不被镜像撑成 90%+ */
+    /* 数据盘按「实际占用 / 分区容量」显示：实际占用扣掉虚拟U盘镜像, 不被镜像撑成 90%+ */
     const fileUsed = (d.data_file_used !== undefined) ? d.data_file_used : (d.data_used || 0);
     const areaTotal = (d.data_area_total !== undefined) ? d.data_area_total : (d.data_total || 0);
     const dp = areaTotal ? Math.min(100, fileUsed * 100 / areaTotal) : 0;
     const av = document.getElementById('pwarc'), ab = document.getElementById('pwarcbar');
-    if (av) av.textContent = fsz(areaTotal || 0) + ' / ' + fsz(fileUsed) + ' · ' + dp.toFixed(1) + '%';
+    if (av) av.textContent = fsz(fileUsed) + ' / ' + fsz(areaTotal) + ' · ' + dp.toFixed(1) + '%';
     if (ab) { ab.style.width = dp + '%'; ab.style.background = storColor(dp); }
     const note = document.getElementById('xfs-note');
     if (note) {
@@ -4246,6 +4301,7 @@ function renderLive(ev) {
   const QUAD_CAMS = ['front', 'left_repeater', 'back', 'right_repeater'];
   const quadVids = QUAD_CAMS.map(c => vids.find(v => v.cam === c)).filter(Boolean);
   if (liveCam !== '__all' && liveCam !== '__quad' && !vids.find(v => v.cam === liveCam)) liveCam = '__all';
+  if (OLD_CAR && (liveCam === '__all' || liveCam === 'left_pillar' || liveCam === 'right_pillar')) liveCam = '__quad';
   const row = document.getElementById('lv-cams');
   row.innerHTML = '';
   const mkBtn = (cam, label) => {
@@ -4255,10 +4311,10 @@ function renderLive(ev) {
     b.onclick = () => { liveCam = cam; liveCompFallback = false; localStorage.setItem('tsflivecam', liveCam); renderLive(ev); };
     row.appendChild(b);
   };
-  /* 顺序固定: 六路全景 / 四路全景 / 左前翼 / 前视 / 右前翼 / 左B柱 / 后视 / 右B柱 */
-  mkBtn('__all', t('六路全景'));
+  /* 顺序固定: 六路全景 / 四路全景 / 左前翼 / 前视 / 右前翼 / 左B柱 / 后视 / 右B柱; 老车模式隐藏六路与前翼 */
+  if (!OLD_CAR) mkBtn('__all', t('六路全景'));
   if (quadVids.length >= 2) mkBtn('__quad', t('四路全景'));
-  vids.forEach(v => mkBtn(v.cam, camLabel(v.cam)));
+  vids.forEach(v => { if (!OLD_CAR || (v.cam !== 'left_pillar' && v.cam !== 'right_pillar')) mkBtn(v.cam, camLabel(v.cam)); });
   const vid = document.getElementById('lv-video');
   const grid = document.getElementById('lv-grid');
   const stage = document.getElementById('lvstage');
@@ -5334,13 +5390,14 @@ function stab(which) {
   if (netTimer) { clearInterval(netTimer); netTimer = null; }
   if (storageTimer) { clearInterval(storageTimer); storageTimer = null; }
   if (which === 'settings') {
+    topstatUI();
     dbgLoad();
     applyStyle(savedStyle());
     renderLangGrid();
     otaCheck(false); autoLoad();
   }
   if (which === 'doctor') { if (!doctorLoaded) doctorHistoryLoad(); }
-  if (which === 'net') { netLoad(); netTimer = setInterval(netTick, 5000); }
+  if (which === 'net') { netLoad(); usbNetLoad(); netTimer = setInterval(netTick, 5000); }
   if (which === 'notify') ntLoad();
   if (which === 'app') appLoad();
   if (which === 'auth') { pwLoad(); refreshBrand(); }
@@ -5577,9 +5634,47 @@ async function netLoad() {
     netWMode();
     netLive(j);
     netErr('');
+    usbNetLoad();
   } catch (e) {
     netErr('应用失败');
   }
+}
+/* USB 网络开关: 关=纯车机U盘; rndis=Windows 免驱网卡, ecm=Linux/macOS 免驱网卡(电脑直连 10.10.10.2) */
+async function usbNetLoad() {
+  try {
+    const j = await (await fetch('/api/usbnet', {cache: 'no-store'})).json();
+    const el = document.getElementById('net-usb-live');
+    const sel = document.getElementById('net-usb-enable');
+    if (sel && document.activeElement !== sel) sel.value = j.enabled ? (j.mode || 'rndis') : '0';
+    const modeTxt = j.mode === 'ecm' ? 'Linux/macOS (ECM)' : 'Windows (RNDIS)';
+    if (el) el.textContent = (j.enabled ? t('已开启') + ' · ' + modeTxt : t('已关闭')) +
+      ' · ' + (j.active ? (j.active_fn || '').toUpperCase() + ' ' + t('运行中') : t('未运行')) +
+      ' · usb0 ' + (j.up ? 'UP' : 'DOWN') + ' · IP ' + (j.ipv4 || '--') +
+      (j.enabled && j.up ? (j.carrier ? ' · ' + t('电脑已接入') : ' · ' + t('电脑未接入')) : '');
+  } catch (e) {}
+}
+async function netApplyUsb() {
+  const v = document.getElementById('net-usb-enable').value;
+  const en = v !== '0';
+  if (!confirm(en ? '开启 USB 网络（' + (v === 'ecm' ? 'Linux/macOS ECM' : 'Windows RNDIS') + '）？USB 会短暂重枚举一次，电脑侧将出现新网卡。' :
+    '关闭 USB 网络？只保留车机U盘，USB 会短暂重枚举一次。')) return;
+  toast('⏳ 正在切换 USB 网络…');
+  try {
+    const body = {enable: en};
+    if (en) body.mode = v;
+    const j = await netPost('/api/usbnet', body);
+    toast(j.ok ? ('✅ ' + (j.msg || '已切换')) : ('❌ ' + (j.msg || '切换失败')));
+  } catch (e) { toast('❌ 请求失败'); }
+  usbNetLoad();
+}
+function fsz(n) { n = +n || 0; return n >= 1073741824 ? (n / 1073741824).toFixed(1) + 'GB' : Math.round(n / 1048576) + 'MB'; }
+function fmtRate(b) { b = +b || 0; return b >= 1048576 ? (b / 1048576).toFixed(1) + 'MB/s' : (b / 1024).toFixed(1) + 'KB/s'; }
+function topstatSave(on) { localStorage.setItem('tsf_topstat', on ? '1' : '0'); topstatUI(); }
+function topstatUI() {
+  const el = document.getElementById('set-topstat');
+  if (el) el.checked = localStorage.getItem('tsf_topstat') !== '0';
+  const ts = document.getElementById('topstat');
+  if (ts && localStorage.getItem('tsf_topstat') === '0') ts.style.display = 'none';
 }
 async function netTick() {
   try { netLive(await (await fetch('/api/net')).json()); } catch (e) {}
