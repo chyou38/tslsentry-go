@@ -901,7 +901,8 @@ async function load() {
   else if (want === ALL_CAT || (want && data[want])) currentCat = want;
   else currentCat = ALL_CAT;
   renderTabs();
-  document.getElementById('stat').textContent = `${t('缓存')} ${totalDisplayCount()} ${t('条')}`;
+  const statEl = document.getElementById('stat');
+  if (statEl) statEl.textContent = `${t('缓存')} ${totalDisplayCount()} ${t('条')}`;
   lastSig = sigOf(data);
   renderQSel();
   render(currentCat);
