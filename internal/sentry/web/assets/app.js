@@ -6208,7 +6208,7 @@ async function otaCheck(force) {
   msg.textContent = t('正在连接 GitHub…');
   try {
     const ctl = new AbortController();
-    const to = setTimeout(() => ctl.abort(), 25000);
+    const to = setTimeout(() => ctl.abort(), 40000);
     let j;
     try { j = await (await fetch('/api/ota/check' + (force ? '?force=1' : ''), { cache: 'no-store', signal: ctl.signal })).json(); }
     finally { clearTimeout(to); }

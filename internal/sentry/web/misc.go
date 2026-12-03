@@ -72,21 +72,21 @@ func (s *Server) otaManifest() (map[string]any, string, error) {
 		return m, "https://api.github.com/" + repo + "@" + branch, nil
 	}
 	srcs := []string{
-		"https://gh-proxy.com/https://raw.githubusercontent.com/" + repo + "/" + branch + "/version.json",
-		"https://ghfast.top/https://raw.githubusercontent.com/" + repo + "/" + branch + "/version.json",
+		"https://raw.githubusercontent.com/" + repo + "/" + branch + "/version.json",
 		"https://fastly.jsdelivr.net/gh/" + repo + "@" + branch + "/version.json",
 		"https://gcore.jsdelivr.net/gh/" + repo + "@" + branch + "/version.json",
-		"https://raw.githubusercontent.com/" + repo + "/" + branch + "/version.json",
+		"https://gh-proxy.com/https://raw.githubusercontent.com/" + repo + "/" + branch + "/version.json",
+		"https://ghfast.top/https://raw.githubusercontent.com/" + repo + "/" + branch + "/version.json",
 	}
 	var lastErr error
 	start := time.Now()
 	for _, u := range srcs {
-		// 每个源最多等 6s, 总预算 15s: 之前 4 个源各 20s 时, 面板会"检查中"卡 80 秒。
-		if time.Since(start) > 15*time.Second {
+		// 每个源最多等 8s, 总预算 30s: 匿名 api 限流时慢镜像不能把预算耗光, 否则面板误报"检查失败"。
+		if time.Since(start) > 30*time.Second {
 			lastErr = fmt.Errorf("更新源响应超时")
 			break
 		}
-		resp, err := (&http.Client{Timeout: 6 * time.Second}).Get(u)
+		resp, err := (&http.Client{Timeout: 8 * time.Second}).Get(u)
 		if err != nil {
 			lastErr = err
 			continue
