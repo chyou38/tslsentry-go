@@ -231,6 +231,7 @@ type Settings struct {
 	AmapKey              string   `json:"amap_key"`
 	OpenView             string   `json:"open_view"`
 	OpenAutoplay         bool     `json:"open_autoplay"`
+	OldCar               bool     `json:"old_car"`
 	DriveLock            bool     `json:"drive_lock"`
 	ArchivePace          bool     `json:"archive_pace"`
 	DrivePerf            bool     `json:"drive_perf"`

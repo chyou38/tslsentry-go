@@ -134,12 +134,47 @@ applyStyle(savedStyle());
 })();
 /* ---------- 打开视频偏好: 默认视角 + 自动播放 (个性化→界面与播放, 服务端存 settings.json) ---------- */
 let OPEN_VIEW = 'all', OPEN_AUTOPLAY = true;
+/* 老车模式: 只有前视/后视/左B柱/右B柱四路的老车型, 隐藏六路全景与前翼视角 */
+let OLD_CAR = false;
+const OLD_CAR_HIDE = ['all', 'left_pillar', 'right_pillar'];
+function applyOldCar() {
+  const bAll = document.getElementById('ovall');
+  if (bAll) bAll.style.display = OLD_CAR ? 'none' : '';
+  const sv = document.getElementById('open-view');
+  if (sv) {
+    Array.from(sv.options).forEach(o => { o.hidden = OLD_CAR && OLD_CAR_HIDE.indexOf(o.value) >= 0; });
+    if (OLD_CAR && OLD_CAR_HIDE.indexOf(sv.value) >= 0) sv.value = 'quad';
+  }
+  const pm = document.getElementById('play-mode');
+  if (pm) {
+    const oA = pm.querySelector('option[value="auto"]'), oN = pm.querySelector('option[value="native"]');
+    if (oA) oA.textContent = OLD_CAR ? '自动 (局域网四路原生 / 远程服务端合成)' : '自动 (局域网六路原生 / 远程服务端合成)';
+    if (oN) oN.textContent = OLD_CAR ? '四路原生' : '六路原生';
+  }
+  if (OLD_CAR) {
+    if (OLD_CAR_HIDE.indexOf(ovCamSel) >= 0) ovCamSel = 'quad';
+    if (liveCam === '__all' || liveCam === 'left_pillar' || liveCam === 'right_pillar') liveCam = '__quad';
+  }
+}
+function setOldCar(b) {
+  OLD_CAR = !!b;
+  try { fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ old_car: OLD_CAR }) }).catch(() => {}); } catch (e) {}
+  if (OLD_CAR && OLD_CAR_HIDE.indexOf(OPEN_VIEW) >= 0) { setOpenView('quad'); }
+  applyOldCar();
+  if (ovEv) { ovBuildGrid(ovEv, ovClipIx); ovRenderCams(ovEv); }
+  if (liveEv) renderLive(liveEv);
+  try { toast(OLD_CAR ? '老车模式已开启: 只显示四路' : '老车模式已关闭'); } catch (e) {}
+}
 function loadOpenPrefs() {
   fetch('/api/settings', { cache: 'no-store' }).then(r => r.json()).then(j => {
     if (j && j.open_view) OPEN_VIEW = j.open_view;
     if (j && typeof j.open_autoplay === 'boolean') OPEN_AUTOPLAY = j.open_autoplay;
+    if (j && typeof j.old_car === 'boolean') OLD_CAR = j.old_car;
     const sv = document.getElementById('open-view'); if (sv) sv.value = OPEN_VIEW;
     const ca = document.getElementById('open-autoplay'); if (ca) ca.checked = OPEN_AUTOPLAY;
+    const oc = document.getElementById('old-car'); if (oc) oc.checked = OLD_CAR;
+    applyOldCar();
   }).catch(() => {});
 }
 function setOpenView(v) {
@@ -1135,6 +1170,7 @@ function ovOpen(ev) {
   ovStickTop();
   ovEv = ev;
   ovCamSel = OPEN_VIEW || 'all';
+  if (OLD_CAR && OLD_CAR_HIDE.indexOf(ovCamSel) >= 0) ovCamSel = 'quad';
   ovTL = { n: 0, dur: 0 };
   ovPendingSeek = null;
   const vt = document.getElementById('ovt');
@@ -1165,6 +1201,10 @@ function ovPickVids(ev, ix) {
   const groups = groupVideos((ev && ev.videos) || []);
   const g = groups.length ? (groups[ix || 0] || groups[groups.length - 1]) : null;
   let src = g ? g.vids : ((ev && ev.videos) || []);
+  if (OLD_CAR) {
+    src = src.filter(v => v.cam !== 'left_pillar' && v.cam !== 'right_pillar');
+    if (ovCamSel === 'all') ovCamSel = 'quad';
+  }
   if (ovCamSel === 'quad') {
     /* 四路全景: 1前视 2左B柱 3后视 4右B柱, 按 2x2 从左上到右下数 */
     const want = ['front', 'left_repeater', 'back', 'right_repeater'];
@@ -1425,8 +1465,9 @@ function ovRenderCams(ev) {
   const groups = groupVideos((ev && ev.videos) || []);
   const base = groups.length ? groups[Math.min(ovClipIx, groups.length - 1)].vids
                              : ((ev && ev.videos) || []);
-  const vs = camSort(base.slice());
+  const vs = camSort(base.slice()).filter(v => !OLD_CAR || (v.cam !== 'left_pillar' && v.cam !== 'right_pillar'));
   const bAll = document.getElementById('ovall'), bQuad = document.getElementById('ovquad');
+  if (bAll) bAll.style.display = OLD_CAR ? 'none' : '';
   if (vs.length < 2) {
     el.innerHTML = ''; el.classList.remove('show');
     if (bAll) { bAll.classList.remove('on'); bAll.disabled = true; }
@@ -1440,6 +1481,7 @@ function ovRenderCams(ev) {
 }
 function ovCam(c) {
   ovCamSel = c || 'all';
+  if (OLD_CAR && OLD_CAR_HIDE.indexOf(ovCamSel) >= 0) ovCamSel = 'quad';
   if (ovEv) ovBuildGrid(ovEv, ovClipIx);
 }
 /* 点下载: 直接生成/复用六路合成并下载 mp4, 不再跳进播放器详情 */
@@ -4259,6 +4301,7 @@ function renderLive(ev) {
   const QUAD_CAMS = ['front', 'left_repeater', 'back', 'right_repeater'];
   const quadVids = QUAD_CAMS.map(c => vids.find(v => v.cam === c)).filter(Boolean);
   if (liveCam !== '__all' && liveCam !== '__quad' && !vids.find(v => v.cam === liveCam)) liveCam = '__all';
+  if (OLD_CAR && (liveCam === '__all' || liveCam === 'left_pillar' || liveCam === 'right_pillar')) liveCam = '__quad';
   const row = document.getElementById('lv-cams');
   row.innerHTML = '';
   const mkBtn = (cam, label) => {
@@ -4268,10 +4311,10 @@ function renderLive(ev) {
     b.onclick = () => { liveCam = cam; liveCompFallback = false; localStorage.setItem('tsflivecam', liveCam); renderLive(ev); };
     row.appendChild(b);
   };
-  /* 顺序固定: 六路全景 / 四路全景 / 左前翼 / 前视 / 右前翼 / 左B柱 / 后视 / 右B柱 */
-  mkBtn('__all', t('六路全景'));
+  /* 顺序固定: 六路全景 / 四路全景 / 左前翼 / 前视 / 右前翼 / 左B柱 / 后视 / 右B柱; 老车模式隐藏六路与前翼 */
+  if (!OLD_CAR) mkBtn('__all', t('六路全景'));
   if (quadVids.length >= 2) mkBtn('__quad', t('四路全景'));
-  vids.forEach(v => mkBtn(v.cam, camLabel(v.cam)));
+  vids.forEach(v => { if (!OLD_CAR || (v.cam !== 'left_pillar' && v.cam !== 'right_pillar')) mkBtn(v.cam, camLabel(v.cam)); });
   const vid = document.getElementById('lv-video');
   const grid = document.getElementById('lv-grid');
   const stage = document.getElementById('lvstage');

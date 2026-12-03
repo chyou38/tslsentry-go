@@ -11,7 +11,7 @@
 <meta name="apple-mobile-web-app-title" content="TSL哨兵云">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <script>if('serviceWorker' in navigator){navigator.serviceWorker.register('/sw.js').catch(function(){});}</script>
-<link rel="stylesheet" href="/s.css"><script>
+<link rel="stylesheet" href="/s.css?v=__APP_VER__"><script>
 /* 版本自检: 服务端升级后, 若当前页面仍是旧版本就自动重载 (看片时不打断, 最多 2 次防死循环) */
 (function () {
   var MY = "__APP_VER__";
@@ -615,6 +615,12 @@
     </div>
     <div class="hint" id="qmode-state">—</div>
     <div class="hint" style="color:#8b96a3">自动：局域网内原画，公网或 Tailscale 用 360p。</div>
+    <div class="updrow"><span class="updk">老车模式（四路）</span>
+      <label class="updauto" style="margin:0" title="老车只有前视/后视/左B柱/右B柱四路"><span>启用</span>
+        <input type="checkbox" id="old-car" onchange="setOldCar(this.checked)">
+      </label>
+    </div>
+    <div class="hint">老车（只有四路摄像头的车型）开启后隐藏六路全景与前翼视角，播放默认四路全景。</div>
     <div class="updrow"><span class="updk">播放模式</span>
       <select id="play-mode" class="arc-select" onchange="setPlayMode(this.value)">
         <option value="auto">自动 (局域网六路原生 / 远程服务端合成)</option>

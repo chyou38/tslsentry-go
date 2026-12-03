@@ -46,7 +46,7 @@ import (
 var assets embed.FS
 
 // Version 由 -ldflags 注入；开发构建显示 dev。
-var Version = "3.2.319"
+var Version = "3.2.321"
 
 // captiveProbe 是手机/电脑连上盒子热点后，系统用来判断"这个 WiFi 要不要登录"的探测路径。
 // iOS 的 CNA、Android 的 generate_204、Windows 的 connecttest 都会打这些地址；
@@ -504,7 +504,7 @@ func (s *Server) asset(w http.ResponseWriter, r *http.Request, name, ctype strin
 		return
 	}
 	w.Header().Set("Content-Type", ctype)
-	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	w.Header().Set("Cache-Control", "no-cache")
 	http.ServeContent(w, r, filepath.Base(name), time.Time{}, strings.NewReader(string(data)))
 }
 
@@ -920,7 +920,7 @@ func (s *Server) settingsAPI(w http.ResponseWriter, r *http.Request) {
 			"ui_style": st.UIStyle, "brand_name": st.BrandName, "brand_default": "TSL哨兵云",
 			"brand_logo": st.BrandLogo, "brand_logo_v": brandLogoVer(s.Cfg.BrandDir, st.BrandLogo),
 			"amap_key": st.AmapKey, "amap_key_custom": st.AmapKey != "",
-			"open_view": st.OpenView, "open_autoplay": st.OpenAutoplay,
+			"open_view": st.OpenView, "open_autoplay": st.OpenAutoplay, "old_car": st.OldCar,
 			"preview_sec": st.PreviewSec, "archive_retention_days": st.ArchiveRetentionDays,
 			"archive_low_water_pct": st.ArchiveLowWaterPct,
 			"preview_low_water_pct": st.PreviewLowWaterPct,
@@ -958,6 +958,9 @@ func (s *Server) savePatch(raw map[string]any) {
 		}
 		if v, ok := raw["open_autoplay"].(bool); ok {
 			st.OpenAutoplay = v
+		}
+		if v, ok := raw["old_car"].(bool); ok {
+			st.OldCar = v
 		}
 		if v, ok := raw["amap_key"].(string); ok {
 			st.AmapKey = v
