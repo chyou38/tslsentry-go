@@ -46,7 +46,7 @@ import (
 var assets embed.FS
 
 // Version 由 -ldflags 注入；开发构建显示 dev。
-var Version = "3.2.312"
+var Version = "3.2.314"
 
 // captiveProbe 是手机/电脑连上盒子热点后，系统用来判断"这个 WiFi 要不要登录"的探测路径。
 // iOS 的 CNA、Android 的 generate_204、Windows 的 connecttest 都会打这些地址；
@@ -450,6 +450,11 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 // captivePortal 给系统探测返回一个"能点进后台"的欢迎页。
 // 关键是不能回 204/纯文本，否则手机认为这个 WiFi 可以直接上网，不会弹登录页。
 func (s *Server) captivePortal(w http.ResponseWriter, r *http.Request) {
+	// 已登录还回到探测路径（登录时 next 指过来的）就别再让点一次，直接进后台。
+	if s.auth.on && s.authed(r) {
+		http.Redirect(w, r, "/", http.StatusFound)
+		return
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	page := `<!doctype html><html lang="zh"><head><meta charset="utf-8">
@@ -1618,7 +1623,7 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request, msg string, c
 	if nxt == "" {
 		nxt = "/"
 	}
-	if !strings.HasPrefix(nxt, "/") || strings.HasPrefix(nxt, "//") {
+	if !strings.HasPrefix(nxt, "/") || strings.HasPrefix(nxt, "//") || captiveProbe[strings.SplitN(nxt, "?", 2)[0]] {
 		nxt = "/"
 	}
 	brand := s.Settings.Load().BrandName
@@ -1641,7 +1646,7 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request, msg string, c
 func (s *Server) doLogin(w http.ResponseWriter, r *http.Request) {
 	_ = r.ParseForm()
 	nxt := r.FormValue("next")
-	if !strings.HasPrefix(nxt, "/") || strings.HasPrefix(nxt, "//") {
+	if !strings.HasPrefix(nxt, "/") || strings.HasPrefix(nxt, "//") || captiveProbe[strings.SplitN(nxt, "?", 2)[0]] {
 		nxt = "/"
 	}
 	if r.FormValue("u") == s.auth.user && s.auth.pwOK(r.FormValue("p")) {
