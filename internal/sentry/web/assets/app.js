@@ -7387,6 +7387,8 @@ async function loadDriveLock() {
     setcb('playunlimited-on', j.play_unlimited !== false);
     setcb('ramp-on', !!j.ramp);
     setcb('comppreheat-on', j.comp_preheat !== false);
+    const vc = j.video_codec === 'hevc' ? 'hevc' : 'h264';
+    document.querySelectorAll('input[name=vidcodec]').forEach(el => { el.checked = el.value === vc; });
     const cores = (j.cpu_cores || '0-3');
     const has = cores === '0-3' ? ['0','1','2','3'] : cores.split(',');
     document.querySelectorAll('.cpu-core').forEach(cb => cb.checked = has.includes(cb.value));
@@ -7416,7 +7418,8 @@ async function savePerfLimits() {
     q_slots: num('qslots'), car_slots: num('carslots'), enc_threads: num('encthreads'),
     bitrate_pct: pct,
     ramp: document.getElementById('ramp-on').checked,
-    comp_preheat: document.getElementById('comppreheat-on').checked
+    comp_preheat: document.getElementById('comppreheat-on').checked,
+    video_codec: (document.querySelector('input[name=vidcodec]:checked') || {}).value || 'h264'
   };
   try {
     const j = await (await fetch('/api/drive_lock', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)})).json();

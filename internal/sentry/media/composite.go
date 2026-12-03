@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"os/exec"
@@ -30,6 +31,8 @@ type CompRequest struct {
 	Tail     float64
 	Offset   float64
 	Prefetch bool
+	// Codec 指定输出编码："h264"（默认）/ "hevc"（H.265 硬编）。
+	Codec string
 }
 
 type compJob struct {
@@ -40,6 +43,7 @@ type compJob struct {
 	qv     string
 	tail   float64
 	offset float64
+	codec  string
 	done   chan struct{}
 
 	mu    sync.Mutex
@@ -139,9 +143,14 @@ func (c *Composite) ProtoOK() bool {
 }
 
 // CacheKey 与 Python 版同口径（v4）：路径排序 + size/mtime + 路数 + 末尾秒数。
+// H.265 输出读写 "v4h|" 前缀，避免与存量 H.264 缓存互相顶掉。
 func (c *Composite) CacheKey(req CompRequest) string {
 	h := sha1.New()
-	_, _ = io.WriteString(h, "v4|")
+	if req.Codec == "hevc" {
+		_, _ = io.WriteString(h, "v4h|")
+	} else {
+		_, _ = io.WriteString(h, "v4|")
+	}
 	paths := append([]string(nil), req.Paths...)
 	sort.Strings(paths)
 	for _, p := range paths {
@@ -248,7 +257,8 @@ func (c *Composite) ensureJob(req CompRequest) *compJob {
 	j := &compJob{
 		key: key, out: out,
 		part:  filepath.Join(c.PartDir, fmt.Sprintf("%s.%d.part", key, time.Now().UnixNano())),
-		paths: req.Paths, qv: req.Quality, tail: req.Tail, offset: req.Offset, done: make(chan struct{}),
+		paths: req.Paths, qv: req.Quality, tail: req.Tail, offset: req.Offset,
+		codec: req.Codec, done: make(chan struct{}),
 		state: "queued",
 	}
 	c.jobs[key] = j
@@ -411,9 +421,22 @@ func (c *Composite) buildArgs(j *compJob) ([]string, error) {
 		fc = append(fc, fmt.Sprintf("%sxstack=inputs=%d:layout=%s:fill=black[vout]", in.String(), len(j.paths), layout))
 	}
 	args = append(args, "-filter_complex", strings.Join(fc, ";"), "-map", "[vout]", "-an")
+	// 编码器由设置的全局 video_codec 决定：H.264 兼容优先（默认），H.265 省空间。
 	if hw {
-		args = append(args, "-c:v", "h264_rkmpp", "-rc_mode", "1", "-b:v", "2400k", "-maxrate", "2400k", "-bufsize", "4800k")
+		enc := "h264_rkmpp"
+		if j.codec == "hevc" {
+			enc = "hevc_rkmpp"
+		}
+		args = append(args, "-c:v", enc, "-rc_mode", "1", "-b:v", "2400k", "-maxrate", "2400k", "-bufsize", "4800k")
+		if enc == "hevc_rkmpp" {
+			// hvc1 才能被 Safari/部分车机识别；hev1 兼容面更窄。
+			args = append(args, "-tag:v", "hvc1")
+		}
 	} else {
+		// 无 VPU 时只能软件编码：当前构建没有 libx265，H.265 选择降级为 H.264 并记录。
+		if j.codec == "hevc" {
+			log.Printf("合成: 当前 ffmpeg 无 libx265，H.265 降级为 H.264")
+		}
 		args = append(args, "-c:v", "libx264", "-preset", "veryfast", "-b:v", "2400k", "-maxrate", "2400k", "-bufsize", "4800k")
 	}
 	args = append(args, "-pix_fmt", "yuv420p", "-g", "24", "-flush_packets", "1")

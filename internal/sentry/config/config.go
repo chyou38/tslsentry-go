@@ -251,6 +251,10 @@ type Settings struct {
 	ArchiveIntervalMin   int      `json:"archive_interval_min"`
 	RecentKeepMin        int      `json:"recent_keep_min"`
 
+	// VideoCodec 全局视频编码：h264（兼容优先，默认）/ hevc（H.265，省空间）。
+	// 播放合成、后台预热、导出、缝合、分享统一走该编码。
+	VideoCodec string `json:"video_codec"`
+
 	// 个性化系统优化：运行日志实时回传
 	LogShipEnabled  bool   `json:"log_ship_enabled"`
 	LogShipURL      string `json:"log_ship_url"`
@@ -270,6 +274,7 @@ func DefaultSettings() Settings {
 		PrewarmResumeMin: 2, PreviewSec: 30, PrewarmQs: []string{"360p"},
 		ArchiveIntervalMin: 10, RecentKeepMin: 60,
 		LogShipEnabled: false, LogShipURL: "", LogShipInterval: 5,
+		VideoCodec: "h264",
 	}
 }
 

@@ -93,7 +93,7 @@ func (s *Server) startCompositePreheat() {
 				if len(paths) < 2 {
 					continue
 				}
-				req := media.CompRequest{Paths: paths, Quality: "480p", Tail: heatTail}
+				req := media.CompRequest{Paths: paths, Quality: "480p", Tail: heatTail, Codec: s.videoCodec()}
 				if s.Comp.Preheat(req) {
 					lastKey = key
 				}

@@ -403,6 +403,12 @@
       </div>
       <label class="dlk"><input id="ramp-on" type="checkbox" onchange="savePerfLimits()"><span>启动爬坡（前 60 秒 1 路 / 60-120 秒 2 路）</span></label>
       <label class="dlk"><input id="comppreheat-on" type="checkbox" onchange="savePerfLimits()"><span>后台合成预热</span></label>
+      <div class="dlk" style="flex-wrap:wrap;gap:14px;border-top:1px solid var(--line2);padding-top:10px">
+        <span>视频编码：</span>
+        <label><input type="radio" name="vidcodec" value="h264" onchange="savePerfLimits()"> H.264（兼容优先）</label>
+        <label><input type="radio" name="vidcodec" value="hevc" onchange="savePerfLimits()"> H.265（省空间）</label>
+      </div>
+      <div class="hint">播放合成、后台预热、导出/缝合/分享统一使用该编码。H.265 同画质约省 30-40% 空间，但浏览器/车机需支持 HEVC 硬解；老设备建议保持 H.264。</div>
       <div style="text-align:right;margin-top:8px"><button class="storage-btn" onclick="savePerfLimits()">保存性能设置</button></div>
     </div>
     <div id="storage-panel" class="storage-card">

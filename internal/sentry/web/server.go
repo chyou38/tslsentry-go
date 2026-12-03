@@ -47,7 +47,7 @@ import (
 var assets embed.FS
 
 // Version 由 -ldflags 注入；开发构建显示 dev。
-var Version = "3.2.333"
+var Version = "3.2.334"
 
 // captiveProbe 是手机/电脑连上盒子热点后，系统用来判断"这个 WiFi 要不要登录"的探测路径。
 // iOS 的 CNA、Android 的 generate_204、Windows 的 connecttest 都会打这些地址；
@@ -819,7 +819,7 @@ func (s *Server) compMeta(w http.ResponseWriter, r *http.Request) {
 	if qv == "" {
 		qv = "360p"
 	}
-	req := media.CompRequest{Paths: paths, Quality: qv}
+	req := media.CompRequest{Paths: paths, Quality: qv, Codec: s.videoCodec()}
 	cached, offset, dur := s.Comp.Meta(req)
 	writeJSON(w, 200, map[string]any{"cached": cached, "offset": offset, "dur": dur})
 }
@@ -852,7 +852,7 @@ func (s *Server) compositeStream(w http.ResponseWriter, r *http.Request) {
 	tail, _ := strconv.ParseFloat(q.Get("tail"), 64)
 	off, _ := strconv.ParseFloat(q.Get("off"), 64)
 	req := media.CompRequest{Paths: paths, Quality: qv, Tail: tail, Offset: off,
-		Prefetch: q.Get("prefetch") == "1"}
+		Prefetch: q.Get("prefetch") == "1", Codec: s.videoCodec()}
 	s.Comp.Stream(r.Context(), w, r, req)
 }
 
@@ -994,6 +994,7 @@ func (s *Server) settingsAPI(w http.ResponseWriter, r *http.Request) {
 			"archive_interval_min":  st.ArchiveIntervalMin,
 			"prewarm_resume_min":    st.PrewarmResumeMin, "prewarm_qs": st.PrewarmQs,
 			"play_unlimited": st.PlayUnlimited, "drive_lock": st.DriveLock,
+			"video_codec": normCodec(st.VideoCodec),
 			"auto_checked": 0, "auto_msg": "",
 		})
 	case http.MethodPost:
@@ -1065,6 +1066,17 @@ func (s *Server) savePatch(raw map[string]any) {
 	})
 }
 
+// normCodec 归一化视频编码取值：只有 hevc 才是 H.265，其余一律 H.264。
+func normCodec(c string) string {
+	if c == "hevc" {
+		return "hevc"
+	}
+	return "h264"
+}
+
+// videoCodec 返回当前全局视频编码（播放合成/预热/导出统一使用）。
+func (s *Server) videoCodec() string { return normCodec(s.Settings.Load().VideoCodec) }
+
 func num(v any) (float64, bool) {
 	switch x := v.(type) {
 	case float64:
@@ -1109,6 +1121,13 @@ func (s *Server) driveLock(w http.ResponseWriter, r *http.Request) {
 			if v, ok := raw["comp_preheat"].(bool); ok {
 				x.CompPreheat = v
 			}
+			if v, ok := raw["video_codec"].(string); ok {
+				if v == "hevc" {
+					x.VideoCodec = "hevc"
+				} else {
+					x.VideoCodec = "h264"
+				}
+			}
 			for key, dst := range map[string]*int{
 				"q_slots": &x.QSlots, "car_slots": &x.CarSlots, "enc_threads": &x.EncThreads,
 				"bitrate_pct": &x.BitratePct, "nice": &x.Nice,
@@ -1133,6 +1152,7 @@ func (s *Server) driveLockState(st sentryconfig.Settings) map[string]any {
 		"play_unlimited": st.PlayUnlimited, "cpu_cores": st.CPUCores, "q_slots": st.QSlots,
 		"car_slots": st.CarSlots, "enc_threads": st.EncThreads, "bitrate_pct": st.BitratePct,
 		"ramp": st.Ramp, "comp_preheat": st.CompPreheat, "locked": carWriting && st.DriveLock,
+		"video_codec": normCodec(st.VideoCodec),
 		"limits": map[string]any{"q": st.QSlots, "car": st.CarSlots, "cpu": st.CPUCores,
 			"ramp": st.Ramp, "enc": st.EncThreads, "nice": st.Nice, "bitrate": st.BitratePct},
 		"car_writing": carWriting, "sentry_writing": false, "parked_recording": false,
