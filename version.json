@@ -5,7 +5,7 @@
   "version": "3.2.328",
   "date": "2026-12-03",
   "binary_url": "https://github.com/chyou38/tslsentry-go/releases/download/v3.2.328-beta/tslsentryd-arm64",
-  "sha256": "2af0b2348effaac9ab05493103ee5a71da9e3d7d31ceb02f20de0ea09ec45ea2",
+  "sha256": "44dfbc161154700a4cd39e288d68414654dec48edf53d3d9b20a43410b4b4d5c",
   "size": 9240738,
   "notes": [
     "空间护栏补冗余：临界/严重水位推飞书告警（同档位 6 小时去重），恢复时补一条恢复通知",
