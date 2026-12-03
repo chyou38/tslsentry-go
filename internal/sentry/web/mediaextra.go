@@ -311,8 +311,8 @@ func probeDuration(ffprobe, p string) int {
 // ---------- 导出/缝合 ----------
 
 var camOrder = []string{"front", "back", "left_repeater", "right_repeater", "left_pillar", "right_pillar"}
-var camNames = map[string]string{"front": "前视", "back": "后视", "left_repeater": "左B柱",
-	"right_repeater": "右B柱", "left_pillar": "左前翼", "right_pillar": "右前翼"}
+var camNames = map[string]string{"front": "前视", "back": "后视", "left_repeater": "左前翼",
+	"right_repeater": "右前翼", "left_pillar": "左B柱", "right_pillar": "右B柱"}
 
 func camOfFile(name string) string {
 	base := strings.TrimSuffix(filepath.Base(name), filepath.Ext(name))

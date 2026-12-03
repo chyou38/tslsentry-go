@@ -22,7 +22,7 @@ import (
 var Cats = []string{"SentryClips", "SavedClips", "RecentClips"}
 
 // CamOrder6 是六路排序：左右分列、前后居中。
-var CamOrder6 = []string{"left_pillar", "front", "right_pillar", "left_repeater", "back", "right_repeater"}
+var CamOrder6 = []string{"left_repeater", "front", "right_repeater", "left_pillar", "back", "right_pillar"}
 
 // Video 是事件里的一路片段。
 type Video struct {

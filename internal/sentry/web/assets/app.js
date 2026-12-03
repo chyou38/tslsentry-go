@@ -598,14 +598,14 @@ const EMPTY_HTML = document.getElementById('empty').innerHTML;
 /* Model 3/Y (HW3) 只有 4 路: front / back / left_repeater / right_repeater
    Model S/X 与 HW4 车型才有 6 路 (含 left_pillar / right_pillar)
    页面按每个事件实际的文件数自适应, 不写死路数 */
-const CAM_NAME = { front:'前视', back:'后视', left_repeater:'左B柱', right_repeater:'右B柱',
-                   left_pillar:'左前翼', right_pillar:'右前翼' };
+const CAM_NAME = { front:'前视', back:'后视', left_repeater:'左前翼', right_repeater:'右前翼',
+                   left_pillar:'左B柱', right_pillar:'右B柱' };
 /* 排列顺序按「位置成对」：
-   4 路(3/Y)      第1排 前视 后视 / 第2排 左B柱 右B柱
+   4 路(3/Y)      第1排 前视 后视 / 第2排 左前翼 右前翼
    6 路(S/X,HW4)  第1排 左前翼 前视 右前翼 / 第2排 左B柱 后视 右B柱
    这样左右对称, 前后同一排, 一眼能看出方位 */
 const CAM_ORDER_4 = ['front','back','left_repeater','right_repeater','left_pillar','right_pillar'];
-const CAM_ORDER_6 = ['left_pillar','front','right_pillar','left_repeater','back','right_repeater'];
+const CAM_ORDER_6 = ['left_repeater','front','right_repeater','left_pillar','back','right_pillar'];
 function camLabel(c) { return t(CAM_NAME[c] || c || '画面'); }
 function fmtFull(n) {
   const m = (n || '').match(/^(\d{4})-(\d{2})-(\d{2})_(\d{2})-(\d{2})/);
