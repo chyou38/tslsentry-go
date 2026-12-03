@@ -253,7 +253,7 @@ func probeVideoSize(ffmpeg, path string) (int, int) {
 	return w, h
 }
 
-// variantGC 控制派生档总量，超 3GB 按最旧优先删到 2.4GB。
+// variantGC 控制派生档总量: 超上限按最旧删到低水位; eMMC 整盘已用达 80% 时按最旧清到 79% 以下兜底。
 func (s *Server) variantGC() {
 	type entry struct {
 		path string
@@ -272,7 +272,23 @@ func (s *Server) variantGC() {
 		}
 		return nil
 	})
+	// 目标剩余量: 先按容量上限算, 再叠加 eMMC 压力保护
+	limit := variantLowBytes
 	if total <= variantMaxBytes {
+		limit = total
+	}
+	if u, t := blockUsage("/"); t > 0 && u*100/t >= 80 {
+		excess := u - t*79/100
+		diskLimit := total - excess
+		if diskLimit < limit {
+			limit = diskLimit
+		}
+		if limit < 0 {
+			limit = 0
+		}
+		log.Printf("variant gc: emmc pressure used=%d/%d, target=%d", u, t, limit)
+	}
+	if total <= limit {
 		return
 	}
 	for i := 0; i < len(list); i++ {
@@ -283,7 +299,7 @@ func (s *Server) variantGC() {
 		}
 	}
 	for _, e := range list {
-		if total <= variantLowBytes {
+		if total <= limit {
 			break
 		}
 		_ = os.Remove(e.path)
