@@ -562,7 +562,7 @@ body.ovfull #tpanel .tp-place { display:none !important; }   /* 播放页只留�
 .vcell .cload.err { color:#ff6b66; }
 .vcell .cload .spin { width:14px; height:14px; border:2px solid #3a4450; border-top-color:#10b981; border-radius:50%; animation:cspin .8s linear infinite; }
 /* 调试: 每格左上角的播放详细信息 (档位/分辨率/帧率/缓冲/丢帧/网速) */
-.vcell .vdbg { position:absolute; left:6px; top:6px; max-width:calc(100% - 12px); font-size:10.5px; line-height:1.45;
+.vcell .vdbg, .ovcell .vdbg { position:absolute; left:6px; top:6px; max-width:calc(100% - 12px); font-size:10.5px; line-height:1.45;
   color:#dbe6f0; background:rgba(10,13,18,.76); border:1px solid rgba(255,255,255,.14); border-radius:6px;
   padding:3px 6px; pointer-events:none; white-space:normal; font-variant-numeric:tabular-nums; z-index:4; }
 @keyframes cspin { to { transform:rotate(360deg); } }

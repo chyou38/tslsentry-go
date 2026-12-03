@@ -338,9 +338,53 @@ function dbgLoad() {
       + ' · 实测下行 ' + (netSpeed ? netSpeed.toFixed(1) + 'Mbps' : '测速中…') + (c.rtt ? ' · RTT ' + c.rtt + 'ms' : '');
   }
 }
+/* 播放详细信息叠加层: 播放页 vcell 与总览 ovcell 共用; 开关在 设置→视频播放详细信息 */
+function attachDbg(cell, vid) {
+  if (!cell || !vid) return null;
+  let dbg = cell.querySelector('.vdbg');
+  if (!dbg) {
+    dbg = document.createElement('div');
+    dbg.className = 'vdbg';
+    cell.appendChild(dbg);
+  }
+  dbg.style.display = dbgPlay ? '' : 'none';
+  if (dbg._timer) return dbg;
+  let fc = 0, fps = 0, lastF = performance.now();
+  const onVFrame = () => {
+    fc++; const n = performance.now();
+    if (n - lastF >= 1000) { fps = Math.round(fc * 1000 / (n - lastF)); fc = 0; lastF = n; }
+    if (vid.requestVideoFrameCallback && vid.isConnected) vid.requestVideoFrameCallback(onVFrame);
+  };
+  if (vid.requestVideoFrameCallback) vid.requestVideoFrameCallback(onVFrame);
+  const tick = () => {
+    if (!dbgPlay) return;
+    if (!vid.isConnected) { if (dbg._timer) clearInterval(dbg._timer); dbg._timer = null; return; }
+    let buf = 0;
+    try { if (vid.buffered.length) buf = Math.max(0, vid.buffered.end(vid.buffered.length - 1) - vid.currentTime); } catch (e) {}
+    let drop = '—';
+    try { if (vid.getVideoPlaybackQuality) drop = vid.getVideoPlaybackQuality().droppedVideoFrames; } catch (e) {}
+    const w = vid.videoWidth || 0, h = vid.videoHeight || 0;
+    const actual = !w ? '—' : (Math.abs(w - 480) <= 6 ? '360p'
+                    : Math.abs(w - 640) <= 10 ? '480p'
+                    : Math.abs(w - 960) <= 14 ? '720p' : '原画');
+    const dur = isFinite(vid.duration) && vid.duration ? Math.round(vid.duration) : '—';
+    const net = netSpeed ? ('实测' + netSpeed.toFixed(1) + 'Mbps') : '测速中…';
+    dbg.textContent = '选' + qName(effQ()) + ' · 实际' + actual + ' ' + (w ? w + '×' + h : '—') + ' · ' + fps + 'fps · 缓冲' + buf.toFixed(1) + 's';
+    dbg.appendChild(document.createElement('br'));
+    dbg.appendChild(document.createTextNode('丢帧' + drop + ' · ' + Math.round(vid.currentTime) + '/' + dur + 's · ' + netKind() + ' · ' + net));
+  };
+  dbg._timer = setInterval(tick, 1000);
+  setTimeout(() => { if (dbgPlay) tick(); }, 600);
+  vid.addEventListener('emptied', () => { if (dbg._timer) clearInterval(dbg._timer); dbg._timer = null; });
+  return dbg;
+}
 function setDbgPlay(on) {
   dbgPlay = !!on;
   localStorage.setItem(DBG_KEY, on ? '1' : '0');
+  document.querySelectorAll('.vcell,.ovcell').forEach(c => {
+    const v = c.querySelector('video');
+    if (v) attachDbg(c, v);
+  });
   document.querySelectorAll('.vdbg').forEach(d => { d.style.display = on ? '' : 'none'; });
   if (on) measureSpeed();
   toast(on ? '已开启视频播放详细信息' : '已关闭视频播放详细信息');
@@ -1745,6 +1789,7 @@ function ovBuildGrid(ev, ix, keepHold) {
     vid.muted = true; vid.defaultMuted = true; vid.playsInline = true; vid.preload = 'auto';
     vid.setAttribute('playsinline', ''); vid.setAttribute('webkit-playsinline', 'true');
     cell.appendChild(vid);
+    attachDbg(cell, vid);
     /* A-4.1: 合成单格专用隐藏 B 解码器; 六路原生时保持空置, 避免 12 个解码器 */
     const nvid = document.createElement('video');
     nvid.muted = true; nvid.defaultMuted = true; nvid.playsInline = true; nvid.preload = 'auto';
@@ -2660,7 +2705,9 @@ async function refreshLive() {
       /* 转码 CPU: 与 CPU 格同口径(整机百分比), ×N 是当前转码进程数; 空闲显示"空闲" */
       const trn = (sy && sy.trans_n) || 0;
       const trv = !sy ? '—'
-        : (trn > 0 && sy.trans_pct != null ? sy.trans_pct + '%<span class="u">×' + trn + '</span>' : '空闲');
+        : (trn > 0
+          ? (sy.trans_pct != null ? sy.trans_pct + '%<span class="u">×' + trn + '</span>' : '×' + trn + '<span class="u">路</span>')
+          : '空闲');
       const trc = (sy && sy.trans_pct > 60) ? '#e8a13f' : '';
       /* 磁盘读写: USB盘+系统盘合计, MB/s 一位小数; 悬停看字节精确值 */
       const ios = (sy && sy.io_read != null)
@@ -3440,41 +3487,7 @@ function renderClip() {
     }
     const lb = document.createElement('span'); lb.className = 'clabel'; lb.textContent = camShort(v.cam);
     cell.appendChild(vid); cell.appendChild(cl); cell.appendChild(lb);
-    /* 调试: 单格播放详细信息 (档位/分辨率/实时帧率/缓冲/丢帧/进度/网速), 开关在 个性化→调试 */
-    const dbg = document.createElement('div'); dbg.className = 'vdbg';
-    if (!dbgPlay) dbg.style.display = 'none';
-    cell.appendChild(dbg);
-    {
-      let fc = 0, fps = 0, lastF = performance.now();
-      const onVFrame = () => {
-        fc++; const n = performance.now();
-        if (n - lastF >= 1000) { fps = Math.round(fc * 1000 / (n - lastF)); fc = 0; lastF = n; }
-        if (vid.requestVideoFrameCallback && vid.isConnected) vid.requestVideoFrameCallback(onVFrame);
-      };
-      if (vid.requestVideoFrameCallback) vid.requestVideoFrameCallback(onVFrame);
-      let dbgTimer = null;
-      const dbgTick = () => {
-        if (!dbgPlay) return;
-        if (!vid.isConnected) { if (dbgTimer) clearInterval(dbgTimer); return; }
-        let buf = 0;
-        try { if (vid.buffered.length) buf = Math.max(0, vid.buffered.end(vid.buffered.length - 1) - vid.currentTime); } catch (e) {}
-        let drop = '—';
-        try { if (vid.getVideoPlaybackQuality) drop = vid.getVideoPlaybackQuality().droppedVideoFrames; } catch (e) {}
-        const w = vid.videoWidth || 0, h = vid.videoHeight || 0;
-        /* 按实际像素宽度判档: 只有命中转码档的目标宽度才标档, 其余一律算原画 */
-        const actual = !w ? '—' : (Math.abs(w - 480) <= 6 ? '360p'
-                        : Math.abs(w - 640) <= 10 ? '480p'
-                        : Math.abs(w - 960) <= 14 ? '720p' : '原画');
-        const dur = isFinite(vid.duration) && vid.duration ? Math.round(vid.duration) : '—';
-        const net = netSpeed ? ('实测' + netSpeed.toFixed(1) + 'Mbps') : '测速中…';
-        dbg.textContent = '选' + qName(effQ()) + ' · 实际' + actual + ' ' + (w ? w + '×' + h : '—') + ' · ' + fps + 'fps · 缓冲' + buf.toFixed(1) + 's';
-        dbg.appendChild(document.createElement('br'));
-        dbg.appendChild(document.createTextNode('丢帧' + drop + ' · ' + Math.round(vid.currentTime) + '/' + dur + 's · ' + netKind() + ' · ' + net));
-      };
-      dbgTimer = setInterval(dbgTick, 1000);
-      setTimeout(() => { if (dbgPlay) dbgTick(); }, 600);
-      vid.addEventListener('emptied', () => clearInterval(dbgTimer));
-    }
+    attachDbg(cell, vid);
     cell.onclick = () => focusCell(cell);
     /* 单路: 拿到真实宽高后按画面比例重算格子高度 (4:3 片源不再被裁) */
     if (shown.length === 1) {
