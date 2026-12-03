@@ -61,6 +61,10 @@ func usbNetStatus() map[string]any {
 			}
 		}
 	}
+	// carrier=1 表示电脑侧已接入（对端网卡链路起来了）
+	if b, err := os.ReadFile("/sys/class/net/usb0/carrier"); err == nil {
+		out["carrier"] = strings.TrimSpace(string(b)) == "1"
+	}
 	return out
 }
 
@@ -68,13 +72,20 @@ func (s *Server) usbNetGet(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, usbNetStatus())
 }
 
-// usbNetSet 切换 USB 网络开关。车机写入优先：镜像 30s 内有写入直接拒绝。
+// usbNetSet 切换 USB 网络开关与网卡模式。车机写入优先：镜像 30s 内有写入直接拒绝。
+// mode 沿用老 Python 版口径：rndis=Windows 免驱，ecm=Linux/macOS 免驱。
 func (s *Server) usbNetSet(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Enable *bool `json:"enable"`
+		Enable *bool  `json:"enable"`
+		Mode   string `json:"mode"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Enable == nil {
 		writeJSON(w, 200, map[string]any{"ok": false, "msg": "缺少 enable 参数"})
+		return
+	}
+	mode := strings.ToLower(strings.TrimSpace(body.Mode))
+	if mode != "" && mode != "rndis" && mode != "ecm" {
+		writeJSON(w, 200, map[string]any{"ok": false, "msg": "mode 只能是 rndis(Windows) 或 ecm(Linux/macOS)"})
 		return
 	}
 	if s.carWriting() {
@@ -91,7 +102,10 @@ func (s *Server) usbNetSet(w http.ResponseWriter, r *http.Request) {
 		}
 		defer release()
 	}
-	mode, _ := usbNetConf()
+	cur, _ := usbNetConf()
+	if mode == "" {
+		mode = cur
+	}
 	en := "0"
 	if *body.Enable {
 		en = "1"

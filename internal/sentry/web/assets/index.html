@@ -349,11 +349,12 @@
     <div class="brandrow">
       <select id="net-usb-enable" class="storage-select">
         <option value="0">关闭（仅车机U盘）</option>
-        <option value="1">开启（RNDIS 网卡）</option>
+        <option value="rndis">Windows（RNDIS，免驱）</option>
+        <option value="ecm">Linux / macOS（ECM，免驱）</option>
       </select>
       <button class="primary" onclick="netApplyUsb()">应用 USB 网络</button>
     </div>
-    <div class="hint">开启后 USB 连电脑会多出一张网卡：盒子 10.10.10.2，电脑自动获取 10.10.10.x，浏览器开 http://10.10.10.2 即可进后台；不需要就关掉，只保留车机U盘。切换会让 USB 短暂重枚举，车机正在写入时会自动拒绝。</div>
+    <div class="hint">开启后 USB 连电脑会多出一张网卡：盒子 10.10.10.2，电脑自动获取 10.10.10.x，浏览器开 http://10.10.10.2 即可进后台。Windows 电脑选 RNDIS，Mac / Linux 电脑选 ECM，均免驱；不需要就关掉，只保留车机U盘。切换会让 USB 短暂重枚举，车机正在写入时会自动拒绝。</div>
     <div class="hint" id="net-err" style="display:none;color:#e8443f"></div>
   </div>
   <div id="tab-audio" style="display:none">
