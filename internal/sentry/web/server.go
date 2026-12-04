@@ -34,6 +34,7 @@ import (
 	"time"
 
 	"github.com/chyou38/tslsentry-go/internal/deviceadmin"
+	"github.com/chyou38/tslsentry-go/internal/fancontrol"
 	"github.com/chyou38/tslsentry-go/internal/maintenanceguard"
 	"github.com/chyou38/tslsentry-go/internal/sentry/clips"
 	sentryconfig "github.com/chyou38/tslsentry-go/internal/sentry/config"
@@ -47,7 +48,7 @@ import (
 var assets embed.FS
 
 // Version 由 -ldflags 注入；开发构建显示 dev。
-var Version = "3.2.366"
+var Version = "3.2.367"
 
 // captiveProbe 是手机/电脑连上盒子热点后，系统用来判断"这个 WiFi 要不要登录"的探测路径。
 // iOS 的 CNA、Android 的 generate_204、Windows 的 connecttest 都会打这些地址；
@@ -93,6 +94,7 @@ type Server struct {
 	jobsMu sync.Mutex
 	jobs   map[string]*exportJob
 	admin  *deviceadmin.Manager
+	fan    *fancontrol.Manager
 
 	wsMu      sync.Mutex
 	wsClients map[*wsClient]bool
@@ -124,6 +126,7 @@ func New(cfg sentryconfig.Config, addr string) *Server {
 	}
 	s.Scanner = clips.NewScanner(cfg.CacheDir, cfg.IndexDir, s.imgSrc)
 	s.admin = deviceadmin.New(system.NewOSRunner(), nil)
+	s.initFanControl()
 	go s.applyBootWiFi()
 	s.Comp = media.NewComposite(cfg.CellWidth, cfg.FFmpeg, cfg.FFprobe, cfg.VPUFFmpeg,
 		cfg.CompCacheDir, cfg.CompEvDir, cfg.CompPartDir)
@@ -250,6 +253,8 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 		s.compMeta(w, r)
 	case path == "/api/composite/stream":
 		s.compositeStream(w, r)
+	case path == "/api/fan":
+		s.fanAPI(w, r)
 	case path == "/api/settings":
 		s.settingsAPI(w, r)
 	case path == "/api/carplay/cert":

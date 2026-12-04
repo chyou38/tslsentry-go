@@ -59,8 +59,11 @@ type Status struct {
 
 // Config 隔离板级路径，便于单元测试和后续适配其他板卡。
 type Config struct {
-	StatePath       string
+	StatePath string
+	// PWMChipPath 是传统 sysfs PWM 控制器目录（如 /sys/class/pwm/pwmchip8）。
+	// HwMonDir 非空时改用 hwmon pwmfan 的 pwm1（0-255），忽略 PWMChipPath。
 	PWMChipPath     string
+	HwMonDir        string
 	TemperaturePath string
 	PeriodNS        int
 	ActiveLow       bool
@@ -84,8 +87,15 @@ type Manager struct {
 
 // New 创建风扇控制器；硬件不可用不会返回错误，避免影响主服务。
 func New(config Config) (*Manager, error) {
-	if !filepath.IsAbs(config.StatePath) || !filepath.IsAbs(config.PWMChipPath) || !filepath.IsAbs(config.TemperaturePath) {
-		return nil, errors.New("风扇状态和硬件路径必须使用绝对路径")
+	if !filepath.IsAbs(config.StatePath) || !filepath.IsAbs(config.TemperaturePath) {
+		return nil, errors.New("风扇状态和温度路径必须使用绝对路径")
+	}
+	if config.HwMonDir != "" {
+		if !filepath.IsAbs(config.HwMonDir) {
+			return nil, errors.New("hwmon 风扇路径必须使用绝对路径")
+		}
+	} else if !filepath.IsAbs(config.PWMChipPath) {
+		return nil, errors.New("PWM 控制器路径必须使用绝对路径")
 	}
 	if config.PeriodNS <= 0 {
 		config.PeriodNS = 10000
@@ -287,9 +297,25 @@ func (m *Manager) load() error {
 	return nil
 }
 
+// initializeHwMon 接管内核 pwm-fan 驱动暴露的 hwmon 接口。
+// pwm1 取值 0-255，pwm1_enable=1 表示手动占空比；极性由设备树 cooling-levels 决定。
+func (m *Manager) initializeHwMon() error {
+	pwm := filepath.Join(m.config.HwMonDir, "pwm1")
+	if _, err := os.Stat(pwm); err != nil {
+		return errors.New("未检测到 hwmon pwmfan，请确认已启用风扇设备树 overlay")
+	}
+	if err := os.WriteFile(filepath.Join(m.config.HwMonDir, "pwm1_enable"), []byte("1"), 0200); err != nil {
+		return fmt.Errorf("切换风扇为手动模式: %w", err)
+	}
+	return nil
+}
+
 func (m *Manager) initializePWM() error {
+	if m.config.HwMonDir != "" {
+		return m.initializeHwMon()
+	}
 	if _, err := os.Stat(m.config.PWMChipPath); err != nil {
-		return errors.New("未检测到 pwmchip8，请确认已启用风扇设备树 overlay")
+		return errors.New("未检测到 pwmchip，请确认已启用风扇设备树 overlay")
 	}
 	pwm := filepath.Join(m.config.PWMChipPath, "pwm0")
 	if _, err := os.Stat(pwm); errors.Is(err, os.ErrNotExist) {
@@ -413,6 +439,19 @@ func readTemperature(path string) int {
 }
 
 func (m *Manager) writePWM(percent int) error {
+	if m.config.HwMonDir != "" {
+		value := percent * 255 / 100
+		if value < 0 {
+			value = 0
+		}
+		if value > 255 {
+			value = 255
+		}
+		if err := os.WriteFile(filepath.Join(m.config.HwMonDir, "pwm1"), []byte(strconv.Itoa(value)), 0200); err != nil {
+			return fmt.Errorf("设置 hwmon 风扇占空比: %w", err)
+		}
+		return nil
+	}
 	pwm := filepath.Join(m.config.PWMChipPath, "pwm0")
 	duty := m.config.PeriodNS * hardwareDutyPercent(percent, m.config.ActiveLow) / 100
 	if err := os.WriteFile(filepath.Join(pwm, "duty_cycle"), []byte(strconv.Itoa(duty)), 0200); err != nil {
