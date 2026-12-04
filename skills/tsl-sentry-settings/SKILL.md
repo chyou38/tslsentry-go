@@ -7,7 +7,7 @@ description: TSL哨兵云 / TeslaBox 全功能设置助手。回答“某个功�
 
 ## 先做三件事（缺一不可）
 
-1. 拿到盒子地址和网页账号：`--box http://<IP> --user <账号> --pass <密码>`（默认 `admin/admin123`，随盒子不同）。
+1. 拿到盒子地址和网页账号：`--box http://<IP> --user <账号> --pass <密码>`（默认账号以盒子 `auth.conf` 为准）。
 2. 跑一次现状审计，禁止盲改：
 
    ```sh

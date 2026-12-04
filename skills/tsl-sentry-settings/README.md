@@ -5,7 +5,7 @@
 ## 适用对象
 
 - 盒子固件：TSL哨兵云 **v3.2.330 及以上**（更低版本缺少 `log_ship` 等接口，脚本仍可用，相关项会返回 404）。
-- 能访问盒子网页：`http://<盒子IP>/`，账号默认 `admin / admin123`（以盒子 `auth.conf` 为准）。
+- 能访问盒子网页：`http://<盒子IP>/`，账号默认 `<账号> / <密码>`（以盒子 `auth.conf` 为准）。
 
 ## 三种用法
 
@@ -31,14 +31,14 @@ tsl-sentry-settings/
 
 ```sh
 # 1. 看现状
-sh scripts/tsf-audit.sh --box http://192.168.70.185 --user admin --pass admin123
+sh scripts/tsf-audit.sh --box http://<盒子IP> --user <账号> --pass <密码>
 
 # 2. 改一项（例：默认视角改成四路、预览 60 秒）
-sh scripts/tsf-api.sh --box http://192.168.70.185 --user admin --pass admin123 \
+sh scripts/tsf-api.sh --box http://<盒子IP> --user <账号> --pass <密码> \
   settings open_view=quad preview_sec=60
 
 # 3. 性能/行车锁
-sh scripts/tsf-api.sh --box http://192.168.70.185 --user admin --pass admin123 \
+sh scripts/tsf-api.sh --box http://<盒子IP> --user <账号> --pass <密码> \
   post /api/drive_lock '{"guard":true,"q_slots":3,"car_slots":3,"enc_threads":3,"bitrate_pct":100}'
 ```
 
