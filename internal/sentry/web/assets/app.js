@@ -7643,7 +7643,7 @@ load();
 loadFontInfo().then(paintFont);
 
 /* ---------- CarPlay(DashPlay) 设置入口: 盒子 18080 独立页面 (内嵌 + 新窗口兜底) ---------- */
-function cpURL() { return 'http://' + (location.hostname || 'dashplay.lan') + ':18080/'; }
+function cpURL() { return 'http://' + (location.hostname || 'dashplay.lan') + ':18081/'; }
 function openCarPlay() {
   try { closePanel(); } catch (e) {}
   var w = q('cpwrap'), f = q('cpframe'), a = q('cpop');
