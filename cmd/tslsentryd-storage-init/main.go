@@ -141,7 +141,7 @@ func run(ctx context.Context) error {
 		filepath.Join(job.CachePath, "thumbs"), filepath.Join(job.CachePath, "derived"),
 		filepath.Join(job.CachePath, "res-cache"), filepath.Join(job.CachePath, "stage"),
 		filepath.Join(job.CachePath, "boombox-queue"), filepath.Join(job.CachePath, "boombox-done"),
-		filepath.Join(job.CachePath, ".skins"), filepath.Join(filepath.Dir(job.ImagePath), "snapshots"),
+		filepath.Join(job.CachePath, ".skins"),
 	} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return fmt.Errorf("创建目录 %s: %w", dir, err)
