@@ -7685,6 +7685,7 @@ function cpLoad() {
     var vi = cpQ('cp-vport-in'); if (vi && document.activeElement !== vi && !vi.value) vi.value = d.viewer_port || '';
     var ph = cpQ('cp-psk-hint');
     if (ph) ph.textContent = d.psk_set ? '密码已保存；要改直接输入新密码覆盖。' : '还没保存 WiFi 密码，手机无法自动入网。';
+    cpLoadCert();
   }).catch(function () {});
 }
 function cpSave(patch) {
@@ -7707,6 +7708,61 @@ function cpSaveAddr() {
   if (v && v.value.trim()) b.viewer_port = +v.value.trim();
   if (!Object.keys(b).length) { toast('没有修改'); return; }
   cpSave(b);
+}
+
+/* ---------- CarPlay HTTPS 证书: DuckDNS + Let's Encrypt ---------- */
+var cpCertTimer = null;
+function cpLoadCert() {
+  if (cpCertTimer) { clearTimeout(cpCertTimer); cpCertTimer = null; }
+  fetch('/api/carplay/cert', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (d) {
+    if (!d || !d.ok) return;
+    var st = d.state || 'idle';
+    var txt = '未配置', color = '';
+    if (st === 'working') { txt = '申请中…'; color = '#f5a623'; }
+    else if (st === 'pending_restart') { txt = '切换中…'; color = '#f5a623'; }
+    else if (st === 'waiting') { txt = '等待联网'; color = '#f5a623'; }
+    else if (d.issued && d.active) { txt = '已启用'; color = '#34c759'; }
+    else if (st === 'error') { txt = '申请失败'; color = '#e8443f'; }
+    else if (d.configured) { txt = '待申请'; color = '#f5a623'; }
+    cpSetB('cp-tls-state', txt, color);
+    cpSetB('cp-tls-issuer', d.issuer || '—');
+    cpSetB('cp-tls-expires', d.expires || '—');
+    cpSetB('cp-tls-record', d.record_address || '—');
+    var u = cpQ('cp-tls-url');
+    if (u) {
+      if (d.url) { u.textContent = d.url; u.href = d.url; u.style.pointerEvents = ''; }
+      else { u.textContent = '—'; u.removeAttribute('href'); u.style.pointerEvents = 'none'; }
+    }
+    var di = cpQ('cp-tls-domain');
+    if (di && document.activeElement !== di && !di.value) di.value = d.domain || '';
+    var ti = cpQ('cp-tls-token');
+    if (ti) ti.placeholder = d.token_set ? 'DuckDNS Token（已保存，留空不改）' : 'DuckDNS Token';
+    var msg = cpQ('cp-tls-msg');
+    if (msg) {
+      msg.textContent = d.msg || (d.issued ? '证书有效，车机打开上面的地址即可。' : '填 DuckDNS 子域名和 Token 后点「保存并申请证书」。');
+      msg.style.color = st === 'error' ? '#e8443f' : '';
+    }
+    var btn = cpQ('cp-tls-issue');
+    if (btn) btn.disabled = st === 'working';
+    if (st === 'working' || st === 'pending_restart') cpCertTimer = setTimeout(cpLoadCert, 5000);
+    else if (st === 'waiting') cpCertTimer = setTimeout(cpLoadCert, 15000);
+  }).catch(function () {});
+}
+function cpIssueCert() {
+  var d = cpQ('cp-tls-domain'), t = cpQ('cp-tls-token');
+  var domain = d ? d.value.trim() : '';
+  if (!domain) { toast('先填 DuckDNS 子域名'); return; }
+  var token = t ? t.value.trim() : '';
+  fetch('/api/carplay/cert', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'issue', domain: domain, token: token })
+  }).then(function (r) { return r.json(); }).then(function (x) {
+    if (x && x.ok) {
+      if (t) t.value = '';
+      toast(x.msg || '正在申请证书');
+      cpLoadCert();
+    } else toast((x && x.msg) || '申请失败');
+  }).catch(function () { toast('申请失败'); });
 }
 
 /* 从 DashPlay 设置页深链到指定页签: /#carplay 或 /#network */

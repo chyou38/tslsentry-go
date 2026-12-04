@@ -801,6 +801,17 @@
     <div class="updbtns"><button class="mini primary" onclick="cpSaveAddr()">保存地址与端口</button></div>
     <div class="hint">设置页端口固定 18080（远程反代 18081），不要改；改画面端口会短暂断开 CarPlay。</div>
 
+    <div class="stabsec sep">HTTPS 证书</div>
+    <div class="updrow"><span class="updk">证书状态</span><b id="cp-tls-state">—</b></div>
+    <div class="updrow"><span class="updk">签发机构</span><b id="cp-tls-issuer">—</b></div>
+    <div class="updrow"><span class="updk">到期时间</span><b id="cp-tls-expires">—</b></div>
+    <div class="updrow"><span class="updk">解析地址</span><b id="cp-tls-record">—</b></div>
+    <div class="updrow"><span class="updk">车机访问地址</span><a id="cp-tls-url" target="_blank" rel="noopener" style="color:var(--accent)">—</a></div>
+    <div class="brandrow"><input class="ninput" id="cp-tls-domain" placeholder="DuckDNS 子域名，例如 mycar" autocomplete="off"></div>
+    <div class="brandrow"><input class="ninput" id="cp-tls-token" type="password" placeholder="DuckDNS Token（已保存留空不改）" autocomplete="new-password"></div>
+    <div class="updbtns"><button class="mini primary" id="cp-tls-issue" onclick="cpIssueCert()">保存并申请证书</button><button class="mini" onclick="cpLoadCert()">刷新证书状态</button></div>
+    <div class="hint" id="cp-tls-msg">用 DuckDNS 域名 + Let's Encrypt 申请；证书签好后车机打开 https://域名:18443/ 不再提示不安全。</div>
+
     <div class="stabsec sep">程序更新</div>
     <label class="nrow"><span>每天检查新版本（只提示，不自动装）</span><input type="checkbox" id="cp-upd" onchange="cpSave({update_check:this.checked})"></label>
     <div class="hint">升级、下载 CA 证书和诊断都在原生设置页里，点上面的「打开原生设置页」。</div>
