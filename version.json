@@ -2,15 +2,15 @@
   "app": "TSL哨兵云",
   "component": "tesla-sentry-go",
   "channel": "beta",
-  "version": "3.2.360",
+  "version": "3.2.361",
   "date": "2026-12-04",
   "binary_url": "https://raw.githubusercontent.com/chyou38/tslsentry-go/beta/bin/tslsentryd-arm64",
-  "sha256": "0e0961b2f2574eea7401507e80ef12fdc32112703bf96a565a7efc11473ddca2",
+  "sha256": "561e94b27484f62b553b356c2a57cd88fd8b69703abad79e2d67910fb609b9e3",
   "size": 9502882,
   "notes": [
-    "虚拟 U 盘改为 SentryPod 式 0 偏移裸 exFAT 卷：无 MBR、无分区表，预置 TeslaCam/RecentClips、SavedClips、SentryClips、EncryptedClips 四个目录。",
-    "物理数据盘改为 MBR 单分区 + XFS(reflink=1)，保留快照能力；不再使用 GPT 和旧式 p1/p2 分区。",
-    "存储重建页面移除音乐分区和 TeslaCam 比例；虚拟盘容量直接作为车机可见整卷容量，数据盘其余空间留给归档/缓存。",
-    "快照、镜像核验和 exFAT 容量保留工具同时兼容裸 exFAT 卷与旧 MBR 镜像，旧盘仍可直接读取。"
+    "彻底移除快照功能与依赖它的旧 teslabox 快照/媒体后端；不再创建、复制或挂载只读快照，媒体直接从车机裸 exFAT 镜像读取。",
+    "XFS 数据盘和现有虚拟盘镜像保留，不迁移 ext4；物理盘仍为 MBR 单分区 XFS(reflink=1)，虚拟 U 盘仍为 0 偏移裸 exFAT。",
+    "无有效数据盘（例如刚插入的 exFAT 车机 U 盘）时，USB guard 不再停 tslsentryd、不再复位 HUB，管理网页保持可访问。",
+    "页面移除快照相关文案；存储重建与镜像核验逻辑保持不变。"
   ]
 }

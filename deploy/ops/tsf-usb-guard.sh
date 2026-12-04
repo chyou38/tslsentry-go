@@ -40,6 +40,17 @@ sda1=$([ -b /dev/sda1 ] && echo 1 || echo 0)
 mnt=$(mountpoint -q "$MNT" && echo 1 || echo 0)
 log "异常第 $c 次: sda=$sda sda1=$sda1 mount=$mnt type=$(stat -f -c %T "$MNT" 2>/dev/null || echo na)"
 
+# 盘在但不是 XFS 数据盘（例如刚插上的 exFAT 车机 U 盘、未格式化的新盘）：
+# 不做 HUB 复位，也不停网页服务；保持管理页可用，交给用户在页面里选择并初始化。
+if [ "$sda1" = "1" ]; then
+    fs=$(blkid -s TYPE -o value /dev/sda1 2>/dev/null || true)
+    if [ "$fs" != "xfs" ]; then
+        log "sda1 文件系统为 ${fs:-未识别}，不是 XFS 数据盘，保持网页服务"
+        systemctl is-active --quiet tslsentryd || systemctl start tslsentryd 2>/dev/null
+        exit 0
+    fi
+fi
+
 [ "$c" -lt 2 ] && exit 0
 
 # 两次异常确认，10 分钟内只修一次，避免反复复位
