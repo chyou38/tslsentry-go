@@ -139,7 +139,7 @@ html[data-theme="light"] .tab.active { background:#17191c; color:#fff; }
   #topstat .ts-cpu, #topstat .ts-tx { display:none; }
   #topstat[style*="display: none"] + #libbtn { margin-left:auto; }
   #libbtn { order:4; margin-left:0; }
-  #theme { order:5; margin-left:0; } #cp { order:6; margin-left:0; } #gear { order:7; margin-left:0; } #out { order:8; margin-left:0; }
+  #theme { order:5; margin-left:0; } #gear { order:6; margin-left:0; } #cp { order:7; margin-left:0; } #out { order:8; margin-left:0; }
   #libbtn, #theme, #gear, #cp { width:31px; height:29px; border-radius:9px; }
   #libbtn .ic, #theme .ic, #gear .ic, #cp .ic { width:17px; height:17px; }
   /* 页签: 「分段控件」—— 灰槽里浮起一块选中的;
