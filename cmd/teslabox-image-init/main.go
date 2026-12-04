@@ -22,7 +22,6 @@ func main() {
 	flag.Int64Var(&options.WritableBytes, "writable-bytes", 0, "兼容旧参数；裸 exFAT 卷必须等于 size-bytes，0 表示不单独指定")
 	flag.StringVar(&options.Label, "label", "TESLACAM", "Tesla 可识别的 exFAT 卷标")
 	flag.BoolVar(&options.Execute, "execute", false, "实际创建并格式化镜像；默认仅预演")
-	flag.BoolVar(&options.Execute, "execute", false, "实际创建并格式化镜像；默认仅预演")
 	flag.Parse()
 	if err := imageinit.RequireRoot(options.Execute); err != nil {
 		fmt.Fprintf(os.Stderr, "镜像初始化失败: %v\n", err)
