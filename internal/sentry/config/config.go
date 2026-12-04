@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 )
 
 const defaultRuntimeDir = "/opt/tesla-sentry"
@@ -27,7 +28,7 @@ type Config struct {
 	IndexDir     string // CacheDir/index（tesla-live-sync 写 clips.json）
 	DerivedDir   string // CacheDir/derived
 	ResDir       string // CacheDir/res-cache
-	ThumbDir     string // RuntimeDir/thumbs（eMMC，避免和车机抢 USB 写带宽）
+	ThumbDir     string // 缩略图目录覆盖项（TSF_THUMBS）；留空则随 DerivedBase 走数据盘
 	PreviewDir   string // TSF_PREVIEW_CACHE
 	LibDir       string // TSF_LIB，导出作品
 	BrandDir     string // settings 同级的 brand 目录
@@ -65,7 +66,7 @@ func Default() Config {
 		IndexDir:     filepath.Join(envOr("TSF_DATA", "/mnt/tsf-storage"), "index"),
 		DerivedDir:   filepath.Join(cache, "derived"),
 		ResDir:       filepath.Join(cache, "res-cache"),
-		ThumbDir:     filepath.Join(rt, "thumbs"),
+		ThumbDir:     envOr("TSF_THUMBS", ""),
 		PreviewDir:   envOr("TSF_PREVIEW_CACHE", filepath.Join(rt, "preview-cache")),
 		LibDir:       envOr("TSF_LIB", filepath.Join(envOr("TSF_DATA", "/mnt/tsf-storage"), "exports")),
 		BrandDir:     filepath.Join(rt, "brand"),
@@ -126,6 +127,7 @@ func Load(confPath string) Config {
 	apply([]string{"TSF_MNT"}, func(v string) { c.Mnt = v })
 	apply([]string{"TSF_STAGE"}, func(v string) { c.StageDir = v })
 	apply([]string{"TSF_PREVIEW_CACHE"}, func(v string) { c.PreviewDir = v })
+	apply([]string{"TSF_THUMBS"}, func(v string) { c.ThumbDir = v })
 	apply([]string{"TSF_LIB"}, func(v string) { c.LibDir = v })
 	apply([]string{"TSF_SETTINGS"}, func(v string) { c.SettingsFile = v })
 	apply([]string{"TSF_AUTH_FILE"}, func(v string) { c.AuthFile = v })
@@ -148,8 +150,8 @@ func Load(confPath string) Config {
 	c.IndexDir = filepath.Join(c.DataDir, "index")
 	c.DerivedDir = filepath.Join(c.CacheDir, "derived")
 	c.ResDir = filepath.Join(c.CacheDir, "res-cache")
-	// 缩略图很小，放 eMMC，绝不和车机抢同一块 USB 数据盘的写带宽。
-	c.ThumbDir = filepath.Join(c.RuntimeDir, "thumbs")
+	// 转码派生档/缩略图属可再生的派生文件：默认落数据盘 cache/derived，
+	// 数据盘不在时由 DerivedBase 回退到运行目录(eMMC)，写入前每次现算。
 	stageExplicit := conf["TSF_STAGE"] != "" || os.Getenv("TSF_STAGE") != ""
 	if !stageExplicit {
 		c.StageDir = filepath.Join(c.CacheDir, "stage")
@@ -398,4 +400,39 @@ func normalizeSettings(d Settings) Settings {
 		d.CPUCores = c
 	}
 	return d
+}
+
+const xfsSuperMagic = 0x58465342 // 'XFSB'
+
+// DataDiskActive 判断数据盘是否真的以 XFS 挂载在 DataDir 上。
+// 未挂载时 DataDir 只是 eMMC 根分区上的空目录，绝不能往里写派生文件。
+func (c Config) DataDiskActive() bool {
+	if c.DataDir == "" {
+		return false
+	}
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(c.DataDir, &st); err != nil {
+		return false
+	}
+	return st.Type == xfsSuperMagic
+}
+
+// DerivedBase 是派生文件（清晰度转码档、缩略图）的落盘根：
+// 数据盘在线放 <DataDir>/cache/derived，离线回退运行目录。每次调用现算，跟随挂载状态。
+func (c Config) DerivedBase() string {
+	if c.DataDiskActive() {
+		return filepath.Join(c.DataDir, "cache", "derived")
+	}
+	return c.RuntimeDir
+}
+
+// Variants 是清晰度派生档目录。
+func (c Config) Variants() string { return filepath.Join(c.DerivedBase(), "variants") }
+
+// ThumbsDir 是缩略图目录；TSF_THUMBS 显式指定时优先。
+func (c Config) ThumbsDir() string {
+	if c.ThumbDir != "" {
+		return c.ThumbDir
+	}
+	return filepath.Join(c.DerivedBase(), "thumbs")
 }

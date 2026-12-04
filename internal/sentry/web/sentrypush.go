@@ -12,8 +12,8 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"github.com/chyou38/tslsentry-go/internal/sentry/clips"
 	"fmt"
+	"github.com/chyou38/tslsentry-go/internal/sentry/clips"
 	"log"
 	"os"
 	"path/filepath"
@@ -150,7 +150,7 @@ func (s *Server) sentryPushText(name string) string {
 	ts := name
 	if t, err := time.Parse("2006-01-02_15-04-05", name); err == nil {
 		ts = t.Format("2006-01-02 15:04:05")
-		}
+	}
 	var b strings.Builder
 	b.WriteString("🚨 TSL哨兵云 · 哨兵告警\n")
 	fmt.Fprintf(&b, "时间：%s\n", ts)

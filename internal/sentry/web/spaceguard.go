@@ -224,7 +224,7 @@ func guardLevel(free, reserve int64) int {
 // purgeDerived 删除缩略图、派生、资源、浏览池合成与台阶缓存中超过 minAge 的文件。
 // 只碰这些可再生目录；正在写入的新文件因 mtime 新于 cutoff 天然被跳过。
 func (s *Server) purgeDerived(minAge time.Duration) (cleaned int, freed int64) {
-	dirs := []string{s.Cfg.ThumbDir, s.Cfg.DerivedDir, s.Cfg.ResDir, s.Cfg.CompCacheDir, s.Cfg.StageDir}
+	dirs := []string{s.Cfg.ThumbsDir(), s.Cfg.Variants(), s.Cfg.DerivedDir, s.Cfg.ResDir, s.Cfg.CompCacheDir, s.Cfg.StageDir}
 	cutoff := time.Now().Add(-minAge)
 	for _, root := range dirs {
 		if root == "" {

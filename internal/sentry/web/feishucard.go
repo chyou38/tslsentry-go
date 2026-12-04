@@ -42,17 +42,17 @@ func camIdxOf(v any) string {
 // 旧 Python _reason_info 口径: reason → (分类, 主题色, 详情)
 func reasonInfo(r, cat string) (string, string, string) {
 	detail := map[string]string{
-		"sentry_aware_object_detection": "侦测到物体移动",
-		"sentry_aware_accel":            "侦测到碰撞/震动",
-		"sentry_aware_door":             "车门被拉动",
-		"sentry_aware_handle":           "门把手被拉动",
-		"sentry_panic":                  "遭遇袭击 (紧急报警)",
-		"sentry_trigger":                "哨兵模式触发",
-		"user_interaction_honk":         "按喇叭保存",
-		"user_interaction_dashcam_saved": "手动保存",
-		"user_interaction_dashcam_menu": "行车记录仪菜单保存",
-		"user_interaction_dashcam_icon_tapped":          "点击行车记录仪图标",
-		"user_interaction_dashcam_launcher_tapped":      "点击行车记录仪图标",
+		"sentry_aware_object_detection":                   "侦测到物体移动",
+		"sentry_aware_accel":                              "侦测到碰撞/震动",
+		"sentry_aware_door":                               "车门被拉动",
+		"sentry_aware_handle":                             "门把手被拉动",
+		"sentry_panic":                                    "遭遇袭击 (紧急报警)",
+		"sentry_trigger":                                  "哨兵模式触发",
+		"user_interaction_honk":                           "按喇叭保存",
+		"user_interaction_dashcam_saved":                  "手动保存",
+		"user_interaction_dashcam_menu":                   "行车记录仪菜单保存",
+		"user_interaction_dashcam_icon_tapped":            "点击行车记录仪图标",
+		"user_interaction_dashcam_launcher_tapped":        "点击行车记录仪图标",
 		"user_interaction_dashcam_launcher_action_tapped": "点击行车记录仪图标",
 	}[r]
 	if detail == "" {

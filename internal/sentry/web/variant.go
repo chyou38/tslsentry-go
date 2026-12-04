@@ -72,9 +72,13 @@ func normVariantQ(q string) string {
 	return ""
 }
 
+/*
+派生档落数据盘 cache/derived/variants: 转码全程被 carBusy 闸门挡着，
+
+	只在车机断开/不写盘时才跑，不与车机抢同一块 USB；数据盘不在时自动回退 eMMC。
+*/
 func (s *Server) variantDir() string {
-	/* 必须放 eMMC 运行目录: 数据盘与车机写入是同一块 USB, 派生档写盘会抢盘触发复位 */
-	return filepath.Join(s.Cfg.RuntimeDir, "variants")
+	return s.Cfg.Variants()
 }
 
 func (s *Server) variantPaths(key string) (mp4, meta string) {
@@ -350,7 +354,11 @@ func (s *Server) variantGC() {
 	if total <= variantMaxBytes {
 		limit = total
 	}
-	if u, t := blockUsage("/"); t > 0 && u*100/t >= 80 {
+	pressurePath := "/"
+	if s.Cfg.DataDiskActive() && strings.HasPrefix(s.variantDir(), s.Cfg.DataDir) {
+		pressurePath = "" // 落在数据盘时不做 eMMC 压力回收
+	}
+	if u, t := blockUsage(pressurePath); pressurePath != "" && t > 0 && u*100/t >= 80 {
 		excess := u - t*79/100
 		diskLimit := total - excess
 		if diskLimit < limit {

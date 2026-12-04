@@ -16,7 +16,9 @@ import (
 
 // Thumbs 抽帧并缓存 jpg。
 type Thumbs struct {
-	Dir    string
+	Dir string
+	// DirFn 每次取目录时现算（数据盘挂载状态会变），非空时优先于 Dir。
+	DirFn  func() string
 	FFmpeg string
 	// HWBin/HWOK：有 rkmpp 硬解时抽帧走 VPU，不再用 CPU 软解（3.2.331）。
 	HWBin string
@@ -52,7 +54,11 @@ func (t *Thumbs) Get(local, remote, srcKey string, size, mtime int64, ss float64
 		ss = 3600
 	}
 	sum := sha1.Sum([]byte(fmt.Sprintf("%s|%d|%d|%.1f", srcKey, size, mtime, ss)))
-	out := filepath.Join(t.Dir, hex.EncodeToString(sum[:])+".jpg")
+	dir := t.Dir
+	if t.DirFn != nil {
+		dir = t.DirFn()
+	}
+	out := filepath.Join(dir, hex.EncodeToString(sum[:])+".jpg")
 	if st, err := os.Stat(out); err == nil && st.Size() > 0 {
 		_ = os.Chtimes(out, time.Now(), time.Now())
 		return out, nil
@@ -82,14 +88,14 @@ func (t *Thumbs) Get(local, remote, srcKey string, size, mtime int64, ss float64
 	case <-time.After(25 * time.Second):
 		return "", fmt.Errorf("缩略图队列忙")
 	}
-	if err := os.MkdirAll(t.Dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	// 先写临时文件再原子改名：同一帧并发请求（六路海报会同时来）
 	// 不能直接写同一个 out，否则可能读到半张图。
-	tf, err := os.CreateTemp(t.Dir, ".thumb-*.jpg")
+	tf, err := os.CreateTemp(dir, ".thumb-*.jpg")
 	if err != nil {
 		return "", err
 	}
@@ -136,7 +142,11 @@ func (t *Thumbs) Get(local, remote, srcKey string, size, mtime int64, ss float64
 
 // Cleanup 清掉超过 ttl 的缩略图。
 func (t *Thumbs) Cleanup(ttl time.Duration) {
-	entries, err := os.ReadDir(t.Dir)
+	dir := t.Dir
+	if t.DirFn != nil {
+		dir = t.DirFn()
+	}
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
 	}
@@ -147,7 +157,7 @@ func (t *Thumbs) Cleanup(ttl time.Duration) {
 		}
 		info, err := e.Info()
 		if err == nil && info.ModTime().Before(cut) {
-			_ = os.Remove(filepath.Join(t.Dir, e.Name()))
+			_ = os.Remove(filepath.Join(dir, e.Name()))
 		}
 	}
 }

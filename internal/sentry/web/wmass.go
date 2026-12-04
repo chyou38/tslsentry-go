@@ -276,10 +276,10 @@ func writeWMASS(path string, frames [][]any, t0 time.Time, loc string, dur float
 	}
 	ri := func(v float64) int { return int(v*sc + 0.5) }
 	pad, bh := ri(12), ri(70)
-	y1 := ri(23)          // 值区中心 (pad8 + 30/2)
-	labB := ri(64)        // 标签区底 (pad8 + 30 + 26)
-	y2 := labB - ri(7)    // 单行标签中心
-	y3 := labB - ri(20)   // 车速第一行 km/h
+	y1 := ri(23)        // 值区中心 (pad8 + 30/2)
+	labB := ri(64)      // 标签区底 (pad8 + 30 + 26)
+	y2 := labB - ri(7)  // 单行标签中心
+	y3 := labB - ri(20) // 车速第一行 km/h
 	fBig, fMid, fLab := ri(23), ri(13), ri(11)
 	if fLab < 8 {
 		fLab = 8

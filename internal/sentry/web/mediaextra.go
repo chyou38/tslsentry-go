@@ -425,7 +425,6 @@ func (s *Server) eventFiles(cat, name string, cams []string, explicit []string) 
 	return clipPaths(s.eventClips(cat, name, cams, explicit))
 }
 
-
 // qualityWidth 返回目标宽度, 0 表示保持原分辨率。
 func qualityWidth(q string) int {
 	switch q {

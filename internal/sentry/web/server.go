@@ -47,7 +47,7 @@ import (
 var assets embed.FS
 
 // Version 由 -ldflags 注入；开发构建显示 dev。
-var Version = "3.2.364"
+var Version = "3.2.365"
 
 // captiveProbe 是手机/电脑连上盒子热点后，系统用来判断"这个 WiFi 要不要登录"的探测路径。
 // iOS 的 CNA、Android 的 generate_204、Windows 的 connecttest 都会打这些地址；
@@ -110,10 +110,12 @@ func New(cfg sentryconfig.Config, addr string) *Server {
 	s := &Server{
 		Cfg:      cfg,
 		Settings: sentryconfig.NewSettingsStore(cfg.SettingsFile),
-		Thumbs:   media.NewThumbs(cfg.ThumbDir, cfg.FFmpeg, 4),
+		Thumbs:   media.NewThumbs(cfg.ThumbsDir(), cfg.FFmpeg, 4),
 		auth:     loadAuth(cfg.AuthFile),
 		selfBase: "http://127.0.0.1" + addr,
 	}
+	// 缩略图目录跟随数据盘挂载状态实时解析（挂在数据盘 cache/derived，不在时回退 eMMC）。
+	s.Thumbs.DirFn = func() string { return s.Cfg.ThumbsDir() }
 	if g, err := maintenanceguard.New(filepath.Join(cfg.RuntimeDir, "maintenance.lock"), filepath.Join(cfg.RuntimeDir, "maintenance-state.json")); err == nil {
 		s.maint = g
 		if st, exists, err := g.RecoverInterrupted(); err == nil && exists {
@@ -700,9 +702,9 @@ func (s *Server) tryCarThumb(w http.ResponseWriter, r *http.Request, cat, name s
 	}
 	fp := sha256.Sum256(data)
 	sum := sha1.Sum([]byte(fmt.Sprintf("%s|%d|%d|%x", rel, e.Size, e.MTime, fp)))
-	out := filepath.Join(s.Cfg.ThumbDir, hex.EncodeToString(sum[:])+".png")
+	out := filepath.Join(s.Cfg.ThumbsDir(), hex.EncodeToString(sum[:])+".png")
 	if st, err := os.Stat(out); err != nil || st.Size() == 0 {
-		_ = os.MkdirAll(s.Cfg.ThumbDir, 0o755)
+		_ = os.MkdirAll(s.Cfg.ThumbsDir(), 0o755)
 		_ = os.WriteFile(out, data, 0o644)
 	}
 	w.Header().Set("Content-Type", "image/png")
@@ -1326,7 +1328,7 @@ func (s *Server) storageStatus(w http.ResponseWriter, r *http.Request) {
 		dataUsed, dataTotal = blockUsage(s.Cfg.DataDir)
 	}
 	derivedUsed, _ := cachedDirUsage(s.Cfg.DerivedDir)
-	thumbUsed, _ := cachedDirUsage(s.Cfg.ThumbDir)
+	thumbUsed, _ := cachedDirUsage(s.Cfg.ThumbsDir())
 	writeJSON(w, 200, map[string]any{
 		"ok": true, "storage_ready": storageReady, "storage_mount": s.Cfg.StorageMnt,
 		"data_root": s.Cfg.DataDir, "data_used": dataUsed, "data_total": dataTotal,
