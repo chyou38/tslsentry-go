@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"os/exec"
@@ -227,6 +228,7 @@ func (s *Server) carplayCertStatus(r *http.Request) map[string]any {
 		"record":         native.Record,
 		"record_address": native.Address,
 		"viewer_port":    port,
+		"helper":         carplayHelpersOK(),
 	}
 }
 
@@ -284,6 +286,11 @@ func (s *Server) carplayCertAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_ = os.Chmod(dpConfigPath, 0o600)
+		if done, err := ensureCarplayHelpers(); err != nil {
+			log.Printf("carplay helpers: 申请前补齐失败: %v", err)
+		} else if len(done) > 0 {
+			log.Printf("carplay helpers: 申请前补齐 %v", done)
+		}
 		name := "cp-cert-" + strconv.FormatInt(time.Now().UnixNano(), 36)
 		if err := exec.Command("systemd-run", "--no-block", "--collect", "--unit="+name, cpCertApply).Run(); err != nil {
 			writeJSON(w, 500, map[string]any{"ok": false, "msg": "启动证书申请失败: " + err.Error()})

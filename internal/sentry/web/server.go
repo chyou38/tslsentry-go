@@ -47,7 +47,7 @@ import (
 var assets embed.FS
 
 // Version 由 -ldflags 注入；开发构建显示 dev。
-var Version = "3.2.365"
+var Version = "3.2.366"
 
 // captiveProbe 是手机/电脑连上盒子热点后，系统用来判断"这个 WiFi 要不要登录"的探测路径。
 // iOS 的 CNA、Android 的 generate_204、Windows 的 connecttest 都会打这些地址；
@@ -141,6 +141,8 @@ func New(cfg sentryconfig.Config, addr string) *Server {
 	s.startCompositePreheat()
 	s.startSentryPush()
 	s.startLogShip()
+	// 3.2.366：CarPlay 证书申请组件随二进制补齐，OTA 后不再依赖手工装脚本。
+	s.ensureCarplayHelpersAsync()
 	return s
 }
 
