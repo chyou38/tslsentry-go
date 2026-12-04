@@ -47,6 +47,7 @@ type compJob struct {
 	offset float64
 	codec  string
 	done   chan struct{}
+	bg     bool // 后台预热任务：车机一上线立即取消；用户点开的合成不取消
 
 	mu    sync.Mutex
 	state string // queued/running/done/error
@@ -67,6 +68,8 @@ type Composite struct {
 	// Stat 返回路径对应源的大小与修改时间；直读 URL 由镜像元数据给出，
 	// 本地路径回退 os.Stat。用于缓存键，确保原片更新后缓存失效。
 	Stat func(path string) (size, mtime int64, ok bool)
+	// Busy 返回车机是否在线/正在写盘；为真时合成和 remux 都降到最低优先级。
+	Busy func() bool
 
 	hwOnce    sync.Once
 	hwOK      bool
@@ -231,9 +234,14 @@ func (c *Composite) Preheat(req CompRequest) bool {
 	if req.Tail <= 0 {
 		return false
 	}
+	// 车机在线时不预热：后台合成会读同一块 USB 盘，直接让路。
+	if c.Busy != nil && c.Busy() {
+		return false
+	}
 	if c.CachedFile(req) != "" {
 		return false
 	}
+	req.Prefetch = true // 标记为后台预热，车机上线立即取消
 	c.ensureJob(req)
 	return true
 }
@@ -261,7 +269,7 @@ func (c *Composite) ensureJob(req CompRequest) *compJob {
 		part:  filepath.Join(c.PartDir, fmt.Sprintf("%s.%d.part", key, time.Now().UnixNano())),
 		paths: req.Paths, qv: req.Quality, tail: req.Tail, offset: req.Offset,
 		codec: req.Codec, done: make(chan struct{}),
-		state: "queued",
+		bg: req.Prefetch, state: "queued",
 	}
 	c.jobs[key] = j
 	go c.run(j)
@@ -292,6 +300,10 @@ func (c *Composite) produce(j *compJob) error {
 	if st, err := os.Stat(j.out); err == nil && st.Size() > 1024 {
 		return nil
 	}
+	// 后台预热：车机已经在线就立刻放弃，连 ffprobe 都不要去读 USB。
+	if j.bg && c.Busy != nil && c.Busy() {
+		return fmt.Errorf("车机在线，取消后台预合成")
+	}
 	// 内存闸门：等转码让路、MemAvailable 回到安全线再启动合成，最多等 30 秒。
 	deadline := time.Now().Add(30 * time.Second)
 	for {
@@ -310,11 +322,35 @@ func (c *Composite) produce(j *compJob) error {
 	if err != nil {
 		return err
 	}
+	if j.bg && c.Busy != nil && c.Busy() {
+		return fmt.Errorf("车机在线，取消后台预合成")
+	}
 	// 单槽 worker：给主合成一个硬超时，任何卡死（源读不动/ffmpeg 挂住）
 	// 都不能把合成槽永久占住，否则后续所有播放都会"合成未就绪"。
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+	if j.bg && c.Busy != nil {
+		stop := make(chan struct{})
+		defer close(stop)
+		go func() {
+			t := time.NewTicker(2 * time.Second)
+			defer t.Stop()
+			for {
+				select {
+				case <-stop:
+					return
+				case <-t.C:
+					if c.Busy() {
+						log.Printf("composite yield: 车机上线，取消后台预热 %s", j.key)
+						cancel()
+						return
+					}
+				}
+			}
+		}()
+	}
+	busy := c.Busy != nil && c.Busy()
+	cmd := lowPriorityCommand(ctx, args[0], args[1:], busy)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
@@ -346,8 +382,8 @@ func (c *Composite) produce(j *compJob) error {
 	tmp := j.out + ".remux.mp4"
 	rctx, rcancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer rcancel()
-	remux := exec.CommandContext(rctx, c.FFmpeg, "-y", "-hide_banner", "-loglevel", "error",
-		"-i", j.part, "-c", "copy", "-movflags", "+faststart", tmp)
+	remux := lowPriorityCommand(rctx, c.FFmpeg, []string{"-y", "-hide_banner", "-loglevel", "error",
+		"-i", j.part, "-c", "copy", "-movflags", "+faststart", tmp}, busy)
 	if err := remux.Run(); err == nil {
 		if st, e := os.Stat(tmp); e == nil && st.Size() > 1024 {
 			_ = os.Rename(tmp, j.out)

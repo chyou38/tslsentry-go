@@ -2,13 +2,15 @@
   "app": "TSL哨兵云",
   "component": "tesla-sentry-go",
   "channel": "beta",
-  "version": "3.2.357",
+  "version": "3.2.359",
   "date": "2026-12-04",
   "binary_url": "https://raw.githubusercontent.com/chyou38/tslsentry-go/beta/bin/tslsentryd-arm64",
-  "sha256": "5084acb75e29fa1441cc86891d52fa6cae66d47dd47b1c502d9c0eab11d04d75",
-  "size": 9437346,
+  "sha256": "6e70f75995af4b39a37de3c8092c01eb685b4cb5f028ee83e1a953120577cbe9",
+  "size": 9502882,
   "notes": [
-    "CarPlay 面板内置 DuckDNS 证书设置，证书已生效时不再误报 DuckDNS 解析失败。",
-    "18443 直接使用 Let's Encrypt 正式证书；申请证书或重新签发时自动重启 DashPlay。"
+    "CarPlay 面板内置 DuckDNS 证书设置，18443 使用 Let's Encrypt 正式证书；证书生效后不再误报解析失败。",
+    "车机在线时原片直读全局限速 4MiB/s，避免网页播放把 USB 总线占满。",
+    "后台预合成一旦遇到车机上线立即取消，不再只拦“新任务”。",
+    "缩略图抽帧在车机在线时直接跳过，缩略图缓存从 USB 数据盘迁到 eMMC。"
   ]
 }

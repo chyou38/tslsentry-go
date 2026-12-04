@@ -27,7 +27,7 @@ type Config struct {
 	IndexDir     string // CacheDir/index（tesla-live-sync 写 clips.json）
 	DerivedDir   string // CacheDir/derived
 	ResDir       string // CacheDir/res-cache
-	ThumbDir     string // CacheDir/thumbs
+	ThumbDir     string // RuntimeDir/thumbs（eMMC，避免和车机抢 USB 写带宽）
 	PreviewDir   string // TSF_PREVIEW_CACHE
 	LibDir       string // TSF_LIB，导出作品
 	BrandDir     string // settings 同级的 brand 目录
@@ -65,7 +65,7 @@ func Default() Config {
 		IndexDir:     filepath.Join(envOr("TSF_DATA", "/mnt/tsf-storage"), "index"),
 		DerivedDir:   filepath.Join(cache, "derived"),
 		ResDir:       filepath.Join(cache, "res-cache"),
-		ThumbDir:     filepath.Join(cache, "thumbs"),
+		ThumbDir:     filepath.Join(rt, "thumbs"),
 		PreviewDir:   envOr("TSF_PREVIEW_CACHE", filepath.Join(rt, "preview-cache")),
 		LibDir:       envOr("TSF_LIB", filepath.Join(envOr("TSF_DATA", "/mnt/tsf-storage"), "exports")),
 		BrandDir:     filepath.Join(rt, "brand"),
@@ -148,7 +148,8 @@ func Load(confPath string) Config {
 	c.IndexDir = filepath.Join(c.DataDir, "index")
 	c.DerivedDir = filepath.Join(c.CacheDir, "derived")
 	c.ResDir = filepath.Join(c.CacheDir, "res-cache")
-	c.ThumbDir = filepath.Join(c.CacheDir, "thumbs")
+	// 缩略图很小，放 eMMC，绝不和车机抢同一块 USB 数据盘的写带宽。
+	c.ThumbDir = filepath.Join(c.RuntimeDir, "thumbs")
 	stageExplicit := conf["TSF_STAGE"] != "" || os.Getenv("TSF_STAGE") != ""
 	if !stageExplicit {
 		c.StageDir = filepath.Join(c.CacheDir, "stage")

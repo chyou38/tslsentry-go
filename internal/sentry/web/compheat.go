@@ -54,8 +54,8 @@ func (s *Server) startCompositePreheat() {
 			if s.Settings != nil && !s.Settings.Load().CompPreheat {
 				continue
 			}
-			// 车机写盘时绝不抢 VPU/CPU
-			if s.carWriting() {
+			// 车机在线/写盘时绝不抢 VPU/CPU；不能只等最后 30 秒写入窗口。
+			if s.carBusy() {
 				continue
 			}
 			// 外层低水位时不再预合成：腾空间比预合成优先级高。

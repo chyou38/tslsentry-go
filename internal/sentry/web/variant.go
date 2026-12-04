@@ -122,6 +122,11 @@ func (s *Server) ensureVariant(cat, name, fn, q string, preview int, key string)
 	if q == "" {
 		return
 	}
+	// 车机在线时不排队派生转码：转码要读同一块 USB 盘，且会占 VPU。
+	// 等车机断开后，前端下一次请求会自动重新排队。
+	if s.carBusy() {
+		return
+	}
 	if _, ok := s.variantReady(key); ok {
 		return
 	}
@@ -193,16 +198,23 @@ func (s *Server) runVariant(job variantJob) {
 	if width <= 0 {
 		return
 	}
-	/* 车机正在写 U 盘时绝不转码: 等它连续 30 秒没写入再开始, 最多等 10 分钟 */
+	/* 车机在线时绝不转码：只要 UDC 还枚举着车机，后台转码读同一块 USB 盘，
+	   会与车机写入抢 I/O/VPU；必须等车机真正断开后再补档。 */
+	if s.carBusy() {
+		return
+	}
 	for i := 0; i < 200; i++ {
-		if !s.carWriting() {
+		if !s.carBusy() {
 			break
 		}
 		if i == 199 {
-			log.Printf("variant postponed: car still writing %s %s", job.fn, job.q)
+			log.Printf("variant postponed: car online/writing %s %s", job.fn, job.q)
 			return
 		}
 		time.Sleep(3 * time.Second)
+	}
+	if s.carBusy() {
+		return
 	}
 	/* 有播放/合成 ffmpeg 在跑时绝不插队转码, 否则两块硬编抢 VPU/CPU 会把播放卡死 */
 	if otherFFmpeg(0) > 0 {
@@ -251,6 +263,11 @@ func (s *Server) runVariant(job variantJob) {
 			case <-done:
 				return
 			case <-t.C:
+				if s.carBusy() {
+					log.Printf("variant yield: car online/writing %s %s", job.fn, job.q)
+					cancel()
+					return
+				}
 				if n := otherFFmpeg(cmd.Process.Pid); n > 0 {
 					log.Printf("variant yield: playback started (%d ffmpeg) %s %s", n, job.fn, job.q)
 					cancel()

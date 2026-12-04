@@ -47,7 +47,7 @@ import (
 var assets embed.FS
 
 // Version 由 -ldflags 注入；开发构建显示 dev。
-var Version = "3.2.357"
+var Version = "3.2.359"
 
 // captiveProbe 是手机/电脑连上盒子热点后，系统用来判断"这个 WiFi 要不要登录"的探测路径。
 // iOS 的 CNA、Android 的 generate_204、Windows 的 connecttest 都会打这些地址；
@@ -75,6 +75,13 @@ type Server struct {
 
 	imgMu sync.Mutex
 	img   *imgsrc.Source
+
+	// carMu 缓存车机在线/写盘状态 2 秒：原片限速器在每次 Read 都会查询，
+	// 不能每 32KB 都去读一遍 configfs 和 stat 镜像。
+	carMu      sync.Mutex
+	carAt      time.Time
+	carOnlineV bool
+	carWriteV  bool
 
 	auth *authState
 
@@ -120,6 +127,10 @@ func New(cfg sentryconfig.Config, addr string) *Server {
 		cfg.CompCacheDir, cfg.CompEvDir, cfg.CompPartDir)
 	// 3.2.332：直读免拷贝——合成输入用回环 HTTP URL 只读镜像，缓存键由镜像元数据给出。
 	s.Comp.Stat = s.mediaStat
+	// 3.2.358：车机在线时，合成/缩略图只吃剩余 I/O；派生转码与预合成直接暂停。
+	s.Comp.Busy = s.carBusy
+	s.Thumbs.Busy = s.carBusy
+	s.Thumbs.SkipWhenBusy = s.carBusy
 	// 3.2.331：抽帧缩略图也走 VPU 硬解（探测失败自动退回软解）。
 	s.Thumbs.HWBin = cfg.VPUFFmpeg
 	s.Thumbs.HWOK = s.Comp.HW
@@ -140,6 +151,14 @@ func (s *Server) imgSrc() *imgsrc.Source {
 	src, err := imgsrc.Shared(s.Cfg.ImgPath, time.Duration(s.Cfg.ImgSrcTTL)*time.Second)
 	if err != nil {
 		return nil
+	}
+	// 车机在线时原片直读全局限速 4MiB/s：车机写入实测会突发到 20MB/s，
+	// 同一块 USB 盘再叠加网页读流，车机侧就会超时报 I/O 错误。
+	src.StreamBPS = func() int64 {
+		if s.carOnline() {
+			return 4 << 20
+		}
+		return 0
 	}
 	s.img = src
 	return src
@@ -1423,12 +1442,37 @@ func (s *Server) usbDetach(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true, "attached": true, "msg": "已恢复车机导出"})
 }
 
-func (s *Server) carWriting() bool {
-	st, err := os.Stat(s.Cfg.ImgPath)
-	if err != nil {
-		return false
+func (s *Server) carState() (online, writing bool) {
+	s.carMu.Lock()
+	defer s.carMu.Unlock()
+	if !s.carAt.IsZero() && time.Since(s.carAt) < 2*time.Second {
+		return s.carOnlineV, s.carWriteV
 	}
-	return time.Since(st.ModTime()) < 30*time.Second
+	g := gadget.ReadStatus("")
+	online = g.UDC != "" && g.HostConnected && g.State != "not attached"
+	if st, err := os.Stat(s.Cfg.ImgPath); err == nil {
+		writing = time.Since(st.ModTime()) < 30*time.Second
+	}
+	s.carAt, s.carOnlineV, s.carWriteV = time.Now(), online, writing
+	return online, writing
+}
+
+// carWriting 表示车机最近 30 秒内写过镜像；用于导出/缝合等互斥操作。
+func (s *Server) carWriting() bool {
+	_, w := s.carState()
+	return w
+}
+
+// carOnline 表示车机/电脑已经枚举成 USB 主机（UDC 已绑定且不是 not attached）。
+// 只要车机在线，后台派生转码、预合成、缩略图都应让路；不能只等“正在写”的 30 秒窗口。
+func (s *Server) carOnline() bool {
+	o, _ := s.carState()
+	return o
+}
+
+func (s *Server) carBusy() bool {
+	o, w := s.carState()
+	return o || w
 }
 
 func (s *Server) usbImgAge() float64 {

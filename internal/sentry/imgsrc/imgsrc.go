@@ -67,6 +67,13 @@ type Source struct {
 
 	ttl time.Duration
 
+	// StreamBPS 返回原片直读的全局带宽上限（字节/秒）；<=0 表示不限速。
+	// 只作用于 Open() 返回的流式 Reader，不影响目录/FAT/元数据读取。
+	StreamBPS func() int64
+
+	limMu   sync.Mutex
+	limNext time.Time
+
 	mu         sync.Mutex
 	dirCache   map[[2]uint64]dirCacheItem
 	entryCache map[string]entryCacheItem
@@ -480,6 +487,29 @@ func (s *Source) ReadRange(rel string, off, length int64) ([]byte, error) {
 	return out, nil
 }
 
+// streamWait 按全局令牌桶节流原片读取：多个播放器共享同一个上限，
+// 避免网页播放把 USB 总线占满、把车机写入拖到超时。
+func (s *Source) streamWait(n int) {
+	if s.StreamBPS == nil || n <= 0 {
+		return
+	}
+	bps := s.StreamBPS()
+	if bps <= 0 {
+		return
+	}
+	s.limMu.Lock()
+	now := time.Now()
+	if s.limNext.Before(now) {
+		s.limNext = now
+	}
+	s.limNext = s.limNext.Add(time.Duration(int64(n) * int64(time.Second) / bps))
+	d := time.Until(s.limNext)
+	s.limMu.Unlock()
+	if d > 0 {
+		time.Sleep(d)
+	}
+}
+
 // Reader 实现 io.ReadSeeker，供 http.ServeContent 直接直出镜像原片。
 type Reader struct {
 	s        *Source
@@ -533,6 +563,7 @@ func (r *Reader) Read(p []byte) (int, error) {
 		n = int(size - r.off)
 	}
 	r.off += int64(n)
+	r.s.streamWait(n)
 	if r.off >= size {
 		return n, io.EOF
 	}
