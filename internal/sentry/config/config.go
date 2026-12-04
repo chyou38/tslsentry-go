@@ -27,7 +27,7 @@ type Config struct {
 	IndexDir     string // CacheDir/index（tesla-live-sync 写 clips.json）
 	DerivedDir   string // CacheDir/derived
 	ResDir       string // CacheDir/res-cache
-	ThumbDir     string // CacheDir/thumbs
+	ThumbDir     string // RuntimeDir/thumbs（eMMC，避免和车机抢 USB 写带宽）
 	PreviewDir   string // TSF_PREVIEW_CACHE
 	LibDir       string // TSF_LIB，导出作品
 	BrandDir     string // settings 同级的 brand 目录
@@ -65,7 +65,7 @@ func Default() Config {
 		IndexDir:     filepath.Join(envOr("TSF_DATA", "/mnt/tsf-storage"), "index"),
 		DerivedDir:   filepath.Join(cache, "derived"),
 		ResDir:       filepath.Join(cache, "res-cache"),
-		ThumbDir:     filepath.Join(cache, "thumbs"),
+		ThumbDir:     filepath.Join(rt, "thumbs"),
 		PreviewDir:   envOr("TSF_PREVIEW_CACHE", filepath.Join(rt, "preview-cache")),
 		LibDir:       envOr("TSF_LIB", filepath.Join(envOr("TSF_DATA", "/mnt/tsf-storage"), "exports")),
 		BrandDir:     filepath.Join(rt, "brand"),
@@ -148,7 +148,8 @@ func Load(confPath string) Config {
 	c.IndexDir = filepath.Join(c.DataDir, "index")
 	c.DerivedDir = filepath.Join(c.CacheDir, "derived")
 	c.ResDir = filepath.Join(c.CacheDir, "res-cache")
-	c.ThumbDir = filepath.Join(c.CacheDir, "thumbs")
+	// 缩略图很小，放 eMMC，绝不和车机抢同一块 USB 数据盘的写带宽。
+	c.ThumbDir = filepath.Join(c.RuntimeDir, "thumbs")
 	stageExplicit := conf["TSF_STAGE"] != "" || os.Getenv("TSF_STAGE") != ""
 	if !stageExplicit {
 		c.StageDir = filepath.Join(c.CacheDir, "stage")
@@ -250,6 +251,16 @@ type Settings struct {
 	PrewarmQs            []string `json:"prewarm_qs"`
 	ArchiveIntervalMin   int      `json:"archive_interval_min"`
 	RecentKeepMin        int      `json:"recent_keep_min"`
+
+	// VideoCodec 全局视频编码：h264（兼容优先，默认）/ hevc（H.265，省空间）。
+	// 播放合成、后台预热、导出、缝合、分享统一走该编码。
+	VideoCodec string `json:"video_codec"`
+
+	// 个性化系统优化：运行日志实时回传
+	LogShipEnabled  bool   `json:"log_ship_enabled"`
+	LogShipURL      string `json:"log_ship_url"`
+	LogShipInterval int    `json:"log_ship_interval_sec"`
+	LogShipToken    string `json:"log_ship_token"`
 }
 
 // DefaultSettings 是 Python 版的初始设置。
@@ -263,6 +274,8 @@ func DefaultSettings() Settings {
 		BitratePct: 100, Ramp: false, CompPreheat: true,
 		PrewarmResumeMin: 2, PreviewSec: 30, PrewarmQs: []string{"360p"},
 		ArchiveIntervalMin: 10, RecentKeepMin: 60,
+		LogShipEnabled: false, LogShipURL: "", LogShipInterval: 5,
+		VideoCodec: "h264",
 	}
 }
 
@@ -334,6 +347,10 @@ func normalizeSettings(d Settings) Settings {
 	d.CarSlots = clamp(d.CarSlots, 1, 4)
 	d.EncThreads = clamp(d.EncThreads, 1, 4)
 	d.Nice = clamp(d.Nice, 0, 19)
+	if d.LogShipInterval <= 0 {
+		d.LogShipInterval = 5
+	}
+	d.LogShipInterval = clamp(d.LogShipInterval, 1, 300)
 	d.BitratePct = clamp(d.BitratePct, 50, 200)
 	switch d.UpdateChannel {
 	case "stable", "beta", "dev":

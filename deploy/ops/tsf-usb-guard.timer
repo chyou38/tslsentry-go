@@ -1,0 +1,10 @@
+[Unit]
+Description=TSL哨兵云 USB 掉盘巡检（30 秒）
+
+[Timer]
+OnBootSec=60
+OnUnitActiveSec=30
+AccuracySec=5
+
+[Install]
+WantedBy=timers.target

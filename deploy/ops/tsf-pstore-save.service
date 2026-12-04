@@ -1,0 +1,7 @@
+[Unit]
+Description=TSL哨兵云 上次崩溃 pstore 存档
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'for f in /sys/fs/pstore/*; do [ -f "$f" ] || continue; mkdir -p /var/log.hdd/pstore; cp "$f" "/var/log.hdd/pstore/$(basename "$f").$(date +%%Y%%m%%d-%%H%%M%%S)"; done; ls -1 /var/log.hdd/pstore 2>/dev/null | tail -5'

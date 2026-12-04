@@ -63,9 +63,9 @@
 <symbol id="i-link" viewBox="0 0 24 24"><path d="M9.6 14.4a4.2 4.2 0 0 0 6 0l2.6-2.6a4.2 4.2 0 0 0-6-6l-1.5 1.5"/><path d="M14.4 9.6a4.2 4.2 0 0 0-6 0L5.8 12.2a4.2 4.2 0 0 0 6 6l1.5-1.5"/></symbol>
 <symbol id="i-brand" viewBox="0 0 24 24"><path d="M12 3.6l2.35 4.05 4.55.7-3.3 3.2.8 4.55L12 13.95 7.6 16.1l.8-4.55-3.3-3.2 4.55-.7z"/></symbol>
 </defs></svg>
-<header><h1><img class="blogo" id="blogo" src="/api/brand/logo" alt=""><span id="bname">TSL哨兵云</span></h1><span class="sub" id="stat"></span>
-<span id="live" title="实时缓存" style="display:inline-flex;align-items:center;font-size:12px;color:var(--muted);background:var(--panel2);border:1px solid var(--line);border-radius:14px;padding:4px 7px;white-space:nowrap"><span id="livedot" style="width:7px;height:7px;border-radius:50%;background:#5f6b76"></span></span>
-<nav class="tabs" id="tabs"></nav><span id="topstat" title="系统状态与网速 (设置→存储与系统状态 可开关)" style="display:none;align-items:center;gap:6px;font-size:11px;color:var(--muted);background:var(--panel2);border:1px solid var(--line);border-radius:14px;padding:4px 10px;white-space:nowrap"></span><button id="libbtn" title="我的作品" onclick="openLib()"><svg class="ic"><use href="#i-folder"/></svg></button><button id="theme" title="主题: 自动/浅色/深色" onclick="cycleTheme()"><svg class="ic"><use href="#i-theme"/></svg></button><button id="gear" title="设置"><svg class="ic"><use href="#i-gear"/></svg></button></header>
+<header><h1><img class="blogo" id="blogo" src="/api/brand/logo" alt=""><span id="bname">TSL哨兵云</span></h1>
+<span id="live" title="实时缓存" style="display:inline-flex;align-items:center;font-size:12px;color:var(--muted);background:var(--panel2);border:1px solid var(--line);border-radius:14px;padding:4px 7px;white-space:nowrap"><span id="livedot" style="width:7px;height:7px;border-radius:50%;background:#5f6b76"></span></span><span id="topstat" title="系统状态与网速 (设置→存储与系统状态 可开关)" style="display:none;align-items:center;gap:6px;font-size:11px;color:var(--muted);background:var(--panel2);border:1px solid var(--line);border-radius:14px;padding:4px 10px;white-space:nowrap"></span>
+<nav class="tabs" id="tabs"></nav><button id="libbtn" title="我的作品" onclick="openLib()"><svg class="ic"><use href="#i-folder"/></svg></button><button id="theme" title="主题: 自动/浅色/深色" onclick="cycleTheme()"><svg class="ic"><use href="#i-theme"/></svg></button><button id="gear" title="设置"><svg class="ic"><use href="#i-gear"/></svg></button></header>
 <!-- 存储与系统状态卡已移入 个性化→设置→更新上方 (常驻展开) -->
 <div class="ovplay" id="ovplay">
   <div class="ovtop">
@@ -260,6 +260,7 @@
     <button class="stab" id="st-net" onclick="stab('net')"><svg class="ic"><use href="#i-globe"/></svg>网络设置</button>
     <button class="stab" id="st-doctor" onclick="stab('doctor')"><svg class="ic"><use href="#i-refresh"/></svg>系统体检</button>
     <button class="stab" id="st-settings" onclick="stab('settings')"><svg class="ic"><use href="#i-gear"/></svg>设置</button>
+    <button class="stab" id="st-carplay" onclick="stab('carplay')"><svg class="ic"><use href="#i-car"/></svg>CarPlay</button>
   </div>
   <div id="tab-net" style="display:none">
     <div class="hint" id="net-roll" style="display:none;color:#e8443f"></div>
@@ -380,6 +381,12 @@
     </div>
     <div id="drivelock-panel" class="pwwrap" style="margin-bottom:10px">
       <div class="arc-clean-head"><b>车机U盘 / 性能开关</b><span class="ust-pill" id="drivelock-state">…</span></div>
+      <div class="dlk" style="flex-wrap:wrap;gap:14px">
+        <span>视频编码：</span>
+        <label><input type="radio" name="vidcodec" value="h264" onchange="saveVideoCodec(this.value)"> H.264（兼容优先）</label>
+        <label><input type="radio" name="vidcodec" value="hevc" onchange="saveVideoCodec(this.value)"> H.265（省空间）</label>
+      </div>
+      <div class="hint">播放合成、后台预热、导出/缝合/分享统一使用该编码。H.265 同画质约省 30-40% 空间，但浏览器/车机需支持 HEVC 硬解；老设备建议保持 H.264。</div>
       <label class="dlk"><input id="drivelock-on" type="checkbox" onchange="saveDriveLock()"><span>行车中锁定虚拟U盘</span></label>
       <div class="hint">只限制「连接/挂载」虚拟U盘：在线读取、回放、预览始终可用，停车自动解锁。</div>
       <label class="dlk" style="border-top:1px solid var(--line2);padding-top:10px"><input id="archpace-on" type="checkbox" onchange="saveArchivePace()"><span>车机写入时限速缓存（独立开关）</span></label>
@@ -588,6 +595,26 @@
     <div class="hint" id="pw-msg"></div>
     <div class="updbtns" style="margin-top:16px"><button class="mini logout" onclick="doLogout()">退出登录</button></div>
   </div>
+  <div id="tab-opt" style="display:none">
+    <div class="stabsec sep">性能开关 · 视频编码</div>
+    <div class="dlk" style="flex-wrap:wrap;gap:14px">
+      <span>视频编码：</span>
+      <label><input type="radio" name="vidcodec2" value="h264" onchange="saveVideoCodec(this.value)"> H.264（兼容优先）</label>
+      <label><input type="radio" name="vidcodec2" value="hevc" onchange="saveVideoCodec(this.value)"> H.265（省空间）</label>
+    </div>
+    <div class="hint">播放合成、后台预热、导出/缝合/分享统一使用该编码。H.265 同画质约省 30-40% 空间，但浏览器/车机需支持 HEVC 硬解；老设备建议保持 H.264。</div>
+    <div class="stabsec sep">个性化系统优化</div>
+    <label class="nrow"><span>实时日志回传（掉盘/重启取证）</span><input type="checkbox" id="lgship-on" onchange="logShipToggle(this.checked)"></label>
+    <div class="hint">开启后盒子按设定间隔把运行日志推到你的服务器；服务器不在线也不影响车机写入，队列有上限。</div>
+    <div class="brandrow"><input class="ninput" id="lgship-url" placeholder="收集端地址，如 http://100.66.49.42:8642/logs" autocomplete="off"></div>
+    <div class="brandrow"><select id="lgship-int" class="storage-select">
+      <option value="1">1 秒</option><option value="5">5 秒</option><option value="15">15 秒</option><option value="60">60 秒</option>
+    </select></div>
+    <div class="updbtns"><button class="mini primary" onclick="logShipSave()">保存</button><button class="mini" onclick="logShipTest()">测试推送</button><button class="mini" onclick="logTailLoad()">刷新日志</button></div>
+    <div class="hint" id="lgship-msg">—</div>
+    <div class="hint" id="lgship-stat">—</div>
+    <div id="lgship-log" style="max-height:240px;overflow:auto;font:12px/1.5 ui-monospace,Menlo,monospace;background:rgba(127,127,127,.08);padding:8px;border-radius:8px;white-space:pre-wrap">—</div>
+  </div>
   <div id="tab-debug" style="display:none">
   <div class="stabsec sep">存储与系统状态</div>
     <nav class="storwrap" id="storwrap" style="padding:0">
@@ -723,6 +750,72 @@
     <div class="updbtns"><button class="mini" id="upd-rb" onclick="otaRollback()" style="display:none">↩ 回滚到上一版本</button></div>
     <div class="hint">从 GitHub 及镜像拉取最新程序并重启服务（约 5 秒）；配置、录像、登录信息不受影响。</div>
   </div>
+  <div id="tab-carplay" style="display:none">
+    <div class="stabsec sep">CarPlay 状态</div>
+    <div class="updrow"><span class="updk">服务</span><b id="cp-active">—</b></div>
+    <div class="updrow"><span class="updk">认证文件</span><b id="cp-cert">—</b></div>
+    <div class="updrow"><span class="updk">交给手机的 WiFi</span><b id="cp-ssid">—</b></div>
+    <div class="updrow"><span class="updk">盒子地址</span><b id="cp-ip">—</b></div>
+    <div class="updrow" id="cp-viewer-row" style="display:none"><span class="updk">CarPlay 画面</span><a id="cp-viewer" target="_blank" rel="noopener" style="color:var(--accent)">打开</a></div>
+    <div class="hint" id="cp-warn" style="display:none;color:#e8443f"></div>
+    <div class="updbtns"><button class="mini" onclick="cpLoad()">刷新状态</button><button class="mini" onclick="cpOpenNative()">打开原生设置页</button></div>
+    <div class="hint">原生设置页里有检查更新、下载 CA 证书和诊断记录；日常开关用下面这些就够了。</div>
+
+    <div class="stabsec sep">开关</div>
+    <label class="nrow"><span>开启 CarPlay（含开机自启）</span><input type="checkbox" id="cp-enabled" onchange="cpPower(this.checked)"></label>
+    <div class="hint">关掉后盒子不再接收手机；车机录像与写盘不受影响。</div>
+
+    <div class="stabsec sep">模式</div>
+    <label class="nrow"><span>特斯拉模式（车机只认 100.96.0.1）</span><input type="checkbox" id="cp-tesla" onchange="cpSave({tesla_mode:this.checked})"></label>
+    <div class="hint">给特斯拉用：WiFi 网段切到 100.96.0.1，音乐和电话走蓝牙。切换会断网约 1 分钟，之后到 100.96.0.1 重连。</div>
+    <label class="nrow" id="cp-shared-row"><span>车机拒绝所有局域网地址（非特斯拉）</span><input type="checkbox" id="cp-shared" onchange="cpSave({shared_lan:this.checked})"></label>
+    <div class="hint" id="cp-shared-hint">小米、理想等车机浏览器打不开 192.168 地址时开这个；和特斯拉模式二选一。</div>
+
+    <div class="stabsec sep">声音</div>
+    <div class="updrow"><span class="updk">声音输出</span>
+      <select id="cp-audio" class="arc-select" onchange="cpSave({audio_route:this.value})">
+        <option value="carplay">留在 CarPlay</option>
+        <option value="bluetooth">走蓝牙（不经过 CarPlay）</option>
+      </select>
+    </div>
+    <div class="hint">留在 CarPlay：音乐、Siri、电话在手机控制中心里选输出；走蓝牙：所有声音（含导航）都走手机或蓝牙设备。</div>
+
+    <div class="stabsec sep">无线 CarPlay</div>
+    <div class="updrow"><span class="updk">WiFi 名称</span><b id="cp-ssid2">—</b></div>
+    <div class="brandrow"><input class="ninput" id="cp-psk" type="password" placeholder="这个 WiFi 的密码（8-63 位，留空不改）" autocomplete="new-password"></div>
+    <div class="updbtns"><button class="mini primary" onclick="cpSavePsk()">保存密码</button></div>
+    <div class="hint" id="cp-psk-hint">首次配对时 TSL哨兵云 CarPlay 会把这个 WiFi 的密码通过蓝牙交给 iPhone；没密码手机连不上。</div>
+
+    <div class="stabsec sep">画面与地址</div>
+    <div class="updrow"><span class="updk">自动断开（无人观看）</span>
+      <select id="cp-idle" class="arc-select" onchange="cpSave({idle_release:+this.value})">
+        <option value="0">不自动断开</option><option value="60">1 分钟</option><option value="120">2 分钟</option>
+        <option value="180">3 分钟</option><option value="300">5 分钟（默认）</option><option value="600">10 分钟</option>
+        <option value="900">15 分钟</option><option value="1800">30 分钟</option>
+      </select>
+    </div>
+    <div class="updrow"><span class="updk">当前地址名称</span><b id="cp-name">—</b></div>
+    <div class="brandrow"><input class="ninput" id="cp-name-in" placeholder="dashplay.lan" autocomplete="off"></div>
+    <div class="updrow"><span class="updk">当前画面端口</span><b id="cp-vport">—</b></div>
+    <div class="brandrow"><input class="ninput" id="cp-vport-in" placeholder="18443" inputmode="numeric" autocomplete="off"></div>
+    <div class="updbtns"><button class="mini primary" onclick="cpSaveAddr()">保存地址与端口</button></div>
+    <div class="hint">设置页端口固定 18080（远程反代 18081），不要改；改画面端口会短暂断开 CarPlay。</div>
+
+    <div class="stabsec sep">HTTPS 证书</div>
+    <div class="updrow"><span class="updk">证书状态</span><b id="cp-tls-state">—</b></div>
+    <div class="updrow"><span class="updk">签发机构</span><b id="cp-tls-issuer">—</b></div>
+    <div class="updrow"><span class="updk">到期时间</span><b id="cp-tls-expires">—</b></div>
+    <div class="updrow"><span class="updk">解析地址</span><b id="cp-tls-record">—</b></div>
+    <div class="updrow"><span class="updk">车机访问地址</span><a id="cp-tls-url" target="_blank" rel="noopener" style="color:var(--accent)">—</a></div>
+    <div class="brandrow"><input class="ninput" id="cp-tls-domain" placeholder="DuckDNS 子域名，例如 mycar" autocomplete="off"></div>
+    <div class="brandrow"><input class="ninput" id="cp-tls-token" type="password" placeholder="DuckDNS Token（已保存留空不改）" autocomplete="new-password"></div>
+    <div class="updbtns"><button class="mini primary" id="cp-tls-issue" onclick="cpIssueCert()">保存并申请证书</button><button class="mini" onclick="cpLoadCert()">刷新证书状态</button></div>
+    <div class="hint" id="cp-tls-msg">用 DuckDNS 域名 + Let's Encrypt 申请；证书签好后车机打开 https://域名:18443/ 不再提示不安全。</div>
+
+    <div class="stabsec sep">程序更新</div>
+    <label class="nrow"><span>每天检查新版本（只提示，不自动装）</span><input type="checkbox" id="cp-upd" onchange="cpSave({update_check:this.checked})"></label>
+    <div class="hint">升级、下载 CA 证书和诊断都在原生设置页里，点上面的「打开原生设置页」。</div>
+  </div>
 </div>
 <div class="toast" id="toast"></div>
 
@@ -810,4 +903,4 @@
 </div>
 
 
-<script src="/s.js"></script></body></html>
+<script src="/s.js?v=__APP_VER__"></script></body></html>

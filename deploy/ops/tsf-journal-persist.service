@@ -1,0 +1,14 @@
+[Unit]
+Description=TSL哨兵云 用户态日志落盘（journal 镜像到 eMMC）
+After=systemd-journald.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/tsf-journal-persist.py
+Restart=always
+RestartSec=3
+Nice=10
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=multi-user.target

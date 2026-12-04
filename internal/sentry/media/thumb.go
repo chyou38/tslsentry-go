@@ -5,9 +5,9 @@ import (
 	"context"
 	"crypto/sha1"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -18,15 +18,29 @@ import (
 type Thumbs struct {
 	Dir    string
 	FFmpeg string
-	sem    chan struct{}
+	// HWBin/HWOK：有 rkmpp 硬解时抽帧走 VPU，不再用 CPU 软解（3.2.331）。
+	HWBin string
+	HWOK  func() bool
+	// Busy：车机在线/写盘时只允许一张缩略图排队，并强制软解+低优先级，
+	// 避免缩略图与车机写入抢 VPU/USB。
+	Busy         func() bool
+	SkipWhenBusy func() bool // 车机在线时直接跳过 ffmpeg 抽帧，避免任何 USB 读
+	sem          chan struct{}
+	carSem       chan struct{}
 }
 
 func NewThumbs(dir, ffmpeg string, concurrency int) *Thumbs {
 	if concurrency <= 0 {
 		concurrency = 4
 	}
-	return &Thumbs{Dir: dir, FFmpeg: ffmpeg, sem: make(chan struct{}, concurrency)}
+	return &Thumbs{
+		Dir: dir, FFmpeg: ffmpeg,
+		sem:    make(chan struct{}, concurrency),
+		carSem: make(chan struct{}, 1),
+	}
 }
+
+var ErrThumbBusy = errors.New("车机在线，跳过缩略图抽帧")
 
 // Get 返回缩略图路径。local 与 remote 二选一：本地缓存文件优先，镜像片段给本机 /media URL。
 // srcKey 是缓存身份（本地绝对路径或 img://相对路径）。
@@ -44,6 +58,9 @@ func (t *Thumbs) Get(local, remote, srcKey string, size, mtime int64, ss float64
 		return out, nil
 	}
 	_ = os.Remove(out) // 0 字节残骸
+	if t.SkipWhenBusy != nil && t.SkipWhenBusy() {
+		return "", ErrThumbBusy
+	}
 	if t.FFmpeg == "" {
 		return "", fmt.Errorf("没有 ffmpeg")
 	}
@@ -54,9 +71,14 @@ func (t *Thumbs) Get(local, remote, srcKey string, size, mtime int64, ss float64
 	if src == "" {
 		return "", fmt.Errorf("没有可抽帧的来源")
 	}
+	busy := t.Busy != nil && t.Busy()
+	sem := t.sem
+	if busy {
+		sem = t.carSem
+	}
 	select {
-	case t.sem <- struct{}{}:
-		defer func() { <-t.sem }()
+	case sem <- struct{}{}:
+		defer func() { <-sem }()
 	case <-time.After(25 * time.Second):
 		return "", fmt.Errorf("缩略图队列忙")
 	}
@@ -73,14 +95,32 @@ func (t *Thumbs) Get(local, remote, srcKey string, size, mtime int64, ss float64
 	}
 	tmp := tf.Name()
 	_ = tf.Close()
-	args := []string{"-hide_banner", "-loglevel", "error", "-y",
-		"-ss", strconv.FormatFloat(ss, 'f', 3, 64), "-i", src,
-		"-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "5", tmp}
-	cmd := exec.CommandContext(ctx, t.FFmpeg, args...)
-	if err := cmd.Run(); err != nil {
+	bin := t.FFmpeg
+	vf := "scale=480:-2"
+	var pre []string
+	hw := !busy && t.HWOK != nil && t.HWBin != "" && t.HWOK()
+	if hw {
+		bin = t.HWBin
+		pre = []string{"-hwaccel", "rkmpp", "-hwaccel_output_format", "drm_prime"}
+		vf = "hwdownload,format=nv12,scale=480:-2"
+	}
+	mkargs := func(pre []string, vf string) []string {
+		args := []string{"-hide_banner", "-loglevel", "error", "-y"}
+		args = append(args, pre...)
+		return append(args, "-ss", strconv.FormatFloat(ss, 'f', 3, 64), "-i", src,
+			"-frames:v", "1", "-vf", vf, "-q:v", "5", tmp)
+	}
+	cmd := lowPriorityCommand(ctx, bin, mkargs(pre, vf), busy)
+	runErr := cmd.Run()
+	if runErr != nil && hw {
+		// VPU 忙/异常时退回软解，保证缩略图总能出。
+		cmd = lowPriorityCommand(ctx, t.FFmpeg, mkargs(nil, "scale=480:-2"), busy)
+		runErr = cmd.Run()
+	}
+	if runErr != nil {
 		_ = os.Remove(tmp)
 		_ = os.Remove(out)
-		return "", err
+		return "", runErr
 	}
 	st, err := os.Stat(tmp)
 	if err != nil || st.Size() == 0 {

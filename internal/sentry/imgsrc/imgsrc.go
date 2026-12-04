@@ -67,6 +67,13 @@ type Source struct {
 
 	ttl time.Duration
 
+	// StreamBPS 返回原片直读的全局带宽上限（字节/秒）；<=0 表示不限速。
+	// 只作用于 Open() 返回的流式 Reader，不影响目录/FAT/元数据读取。
+	StreamBPS func() int64
+
+	limMu   sync.Mutex
+	limNext time.Time
+
 	mu         sync.Mutex
 	dirCache   map[[2]uint64]dirCacheItem
 	entryCache map[string]entryCacheItem
@@ -480,12 +487,40 @@ func (s *Source) ReadRange(rel string, off, length int64) ([]byte, error) {
 	return out, nil
 }
 
+// streamWait 按全局令牌桶节流原片读取：多个播放器共享同一个上限，
+// 避免网页播放把 USB 总线占满、把车机写入拖到超时。
+func (s *Source) streamWait(n int) {
+	if s.StreamBPS == nil || n <= 0 {
+		return
+	}
+	bps := s.StreamBPS()
+	if bps <= 0 {
+		return
+	}
+	s.limMu.Lock()
+	now := time.Now()
+	if s.limNext.Before(now) {
+		s.limNext = now
+	}
+	s.limNext = s.limNext.Add(time.Duration(int64(n) * int64(time.Second) / bps))
+	d := time.Until(s.limNext)
+	s.limMu.Unlock()
+	if d > 0 {
+		time.Sleep(d)
+	}
+}
+
 // Reader 实现 io.ReadSeeker，供 http.ServeContent 直接直出镜像原片。
 type Reader struct {
 	s        *Source
 	e        *Entry
 	clusters []uint32
 	off      int64
+	// 3.2.332：缓存最近读过的整簇。ffmpeg/HTTP 按 32KB 小块顺序读，
+	// 簇是 128KB，不缓冲会把同一簇反复读 4 遍（读放大压垮慢速 USB 盘）。
+	buf   []byte
+	bufCl uint32
+	bufOK bool
 }
 
 // Open 打开镜像里的一个文件用于 Range 直出。
@@ -509,9 +544,16 @@ func (r *Reader) Read(p []byte) (int, error) {
 		return 0, io.EOF
 	}
 	cl := r.clusters[idx]
-	data, err := r.s.readCluster(cl)
-	if err != nil {
-		return 0, err
+	var data []byte
+	if r.bufOK && r.bufCl == cl {
+		data = r.buf
+	} else {
+		var err error
+		data, err = r.s.readCluster(cl)
+		if err != nil {
+			return 0, err
+		}
+		r.buf, r.bufCl, r.bufOK = data, cl, true
 	}
 	if inner >= int64(len(data)) {
 		return 0, io.EOF
@@ -521,6 +563,7 @@ func (r *Reader) Read(p []byte) (int, error) {
 		n = int(size - r.off)
 	}
 	r.off += int64(n)
+	r.s.streamWait(n)
 	if r.off >= size {
 		return n, io.EOF
 	}

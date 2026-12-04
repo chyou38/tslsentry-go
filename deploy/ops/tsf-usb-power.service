@@ -1,0 +1,8 @@
+[Unit]
+Description=TSL哨兵云 USB 禁用运行时自动挂起
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'echo -1 > /sys/module/usbcore/parameters/autosuspend 2>/dev/null; for d in /sys/bus/usb/devices/*; do [ -e "$d/idVendor" ] || continue; v=$(cat "$d/idVendor" 2>/dev/null); p=$(cat "$d/idProduct" 2>/dev/null); if [ "$v" = "04e8" ] || { [ "$v" = "34d1" ] && [ "$p" = "0609" ]; }; then echo on > "$d/power/control" 2>/dev/null; fi; done'
+RemainAfterExit=yes

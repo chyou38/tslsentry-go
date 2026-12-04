@@ -26,6 +26,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -46,7 +47,7 @@ import (
 var assets embed.FS
 
 // Version 由 -ldflags 注入；开发构建显示 dev。
-var Version = "3.2.326"
+var Version = "3.2.359"
 
 // captiveProbe 是手机/电脑连上盒子热点后，系统用来判断"这个 WiFi 要不要登录"的探测路径。
 // iOS 的 CNA、Android 的 generate_204、Windows 的 connecttest 都会打这些地址；
@@ -75,6 +76,13 @@ type Server struct {
 	imgMu sync.Mutex
 	img   *imgsrc.Source
 
+	// carMu 缓存车机在线/写盘状态 2 秒：原片限速器在每次 Read 都会查询，
+	// 不能每 32KB 都去读一遍 configfs 和 stat 镜像。
+	carMu      sync.Mutex
+	carAt      time.Time
+	carOnlineV bool
+	carWriteV  bool
+
 	auth *authState
 
 	selfBase string
@@ -88,6 +96,13 @@ type Server struct {
 
 	wsMu      sync.Mutex
 	wsClients map[*wsClient]bool
+
+	// spaceGuard 只被空间护栏 goroutine读写，pub 是给 HTTP 侧读的无锁快照。
+	spaceGuard spaceGuardState
+	pub        pubSpace
+
+	// logs 是运行日志环形缓冲 + 回传队列（个性化系统优化）
+	logs *logShip
 }
 
 // New 组装服务；addr 只用于给 ffmpeg 生成镜像片段的本地 http 源。
@@ -110,10 +125,20 @@ func New(cfg sentryconfig.Config, addr string) *Server {
 	go s.applyBootWiFi()
 	s.Comp = media.NewComposite(cfg.CellWidth, cfg.FFmpeg, cfg.FFprobe, cfg.VPUFFmpeg,
 		cfg.CompCacheDir, cfg.CompEvDir, cfg.CompPartDir)
+	// 3.2.332：直读免拷贝——合成输入用回环 HTTP URL 只读镜像，缓存键由镜像元数据给出。
+	s.Comp.Stat = s.mediaStat
+	// 3.2.358：车机在线时，合成/缩略图只吃剩余 I/O；派生转码与预合成直接暂停。
+	s.Comp.Busy = s.carBusy
+	s.Thumbs.Busy = s.carBusy
+	s.Thumbs.SkipWhenBusy = s.carBusy
+	// 3.2.331：抽帧缩略图也走 VPU 硬解（探测失败自动退回软解）。
+	s.Thumbs.HWBin = cfg.VPUFFmpeg
+	s.Thumbs.HWOK = s.Comp.HW
 	s.startIndexer()
 	s.startSpaceGuard()
 	s.startCompositePreheat()
 	s.startSentryPush()
+	s.startLogShip()
 	return s
 }
 
@@ -126,6 +151,14 @@ func (s *Server) imgSrc() *imgsrc.Source {
 	src, err := imgsrc.Shared(s.Cfg.ImgPath, time.Duration(s.Cfg.ImgSrcTTL)*time.Second)
 	if err != nil {
 		return nil
+	}
+	// 车机在线时原片直读全局限速 4MiB/s：车机写入实测会突发到 20MB/s，
+	// 同一块 USB 盘再叠加网页读流，车机侧就会超时报 I/O 错误。
+	src.StreamBPS = func() int64 {
+		if s.carOnline() {
+			return 4 << 20
+		}
+		return 0
 	}
 	s.img = src
 	return src
@@ -215,6 +248,12 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 		s.compositeStream(w, r)
 	case path == "/api/settings":
 		s.settingsAPI(w, r)
+	case path == "/api/carplay/cert":
+		s.carplayCertAPI(w, r)
+	case path == "/api/carplay":
+		s.carplayAPI(w, r)
+	case path == "/api/logs/tail" || path == "/api/logs/stream" || path == "/api/logs/ship" || path == "/api/logs/test":
+		s.logsAPI(w, r)
 	case path == "/api/drive_lock":
 		s.driveLock(w, r)
 	case path == "/api/ui/style":
@@ -333,10 +372,12 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 		s.doctor(w, r)
 	case path == "/api/auth/info":
 		writeJSON(w, 200, map[string]any{"user": s.auth.user, "on": s.auth.on})
-	case path == "/api/playback/beat" || path == "/api/playback/lookahead" || path == "/api/playback/leave" || path == "/api/kick":
+	case path == "/api/playback/beat" || path == "/api/playback/lookahead" || path == "/api/playback/leave":
 		writeJSON(w, 200, map[string]any{"ok": true})
+	case path == "/api/kick":
+		s.kickVariants(w, r)
 	case path == "/api/variant_state":
-		writeJSON(w, 200, map[string]any{"ok": true, "ready": false, "q": "orig"})
+		s.variantState(w, r)
 	case path == "/api/amap/key" && r.Method == http.MethodPost:
 		s.amapKey(w, r)
 	case path == "/api/open/prefs" && r.Method == http.MethodPost:
@@ -495,7 +536,7 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 		html = strings.Replace(html, `<html lang="zh">`, `<html lang="zh" data-style="`+st.UIStyle+`">`, 1)
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
 	_, _ = io.WriteString(w, html)
 }
 
@@ -506,7 +547,7 @@ func (s *Server) asset(w http.ResponseWriter, r *http.Request, name, ctype strin
 		return
 	}
 	w.Header().Set("Content-Type", ctype)
-	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
 	http.ServeContent(w, r, filepath.Base(name), time.Time{}, strings.NewReader(string(data)))
 }
 
@@ -524,7 +565,7 @@ func (s *Server) js(w http.ResponseWriter, r *http.Request) {
 	js = strings.ReplaceAll(js, "__CAT_NAMES__", string(cats))
 	js = strings.ReplaceAll(js, "__PREVIEW_SEC__", strconv.Itoa(st.PreviewSec))
 	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
 	_, _ = io.WriteString(w, js)
 }
 
@@ -536,7 +577,7 @@ func (s *Server) sw(w http.ResponseWriter, r *http.Request) {
 	}
 	js := strings.ReplaceAll(string(body), "__APP_VER__", Version)
 	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
 	_, _ = io.WriteString(w, js)
 }
 
@@ -586,7 +627,16 @@ func (s *Server) serveMedia(w http.ResponseWriter, r *http.Request, rel string) 
 		http.NotFound(w, r)
 		return
 	}
-	_ = cat
+	/* 非原画档位: 有派生档直接吃派生档, 没有就回原画并排队后台转码 */
+	if q := normVariantQ(r.URL.Query().Get("q")); q != "" {
+		preview := 0
+		if p, _ := strconv.Atoi(r.URL.Query().Get("preview")); p > 0 && p <= 120 {
+			preview = p
+		}
+		if s.serveVariantIfReady(w, r, cat, name, fn, q, preview) {
+			return
+		}
+	}
 	local, imgRel := s.resolve(cat, name, fn)
 	if local != "" {
 		_ = media.ServeLocal(w, r, local, "video/mp4")
@@ -702,15 +752,12 @@ func (s *Server) camThumbPath(cat, name, cam string) (string, error) {
 	if first == "" {
 		return "", fmt.Errorf("无该机位片段")
 	}
-	local, err := s.materialize(cat + "/" + name + "/" + first)
+	inp, err := s.mediaInput(cat + "/" + name + "/" + first)
 	if err != nil {
 		return "", err
 	}
-	st, err := os.Stat(local)
-	if err != nil {
-		return "", err
-	}
-	return s.Thumbs.Get(local, "", "cam:"+cat+"/"+name+"/"+cam, st.Size(), st.ModTime().Unix(), 0)
+	sz, mt, _ := s.mediaStat(inp)
+	return s.Thumbs.Get(inp, "", "cam:"+cat+"/"+name+"/"+cam, sz, mt, 0)
 }
 
 func (s *Server) serveCamThumb(w http.ResponseWriter, r *http.Request) {
@@ -806,7 +853,7 @@ func (s *Server) compMeta(w http.ResponseWriter, r *http.Request) {
 	if qv == "" {
 		qv = "360p"
 	}
-	req := media.CompRequest{Paths: paths, Quality: qv}
+	req := media.CompRequest{Paths: paths, Quality: qv, Codec: s.videoCodec()}
 	cached, offset, dur := s.Comp.Meta(req)
 	writeJSON(w, 200, map[string]any{"cached": cached, "offset": offset, "dur": dur})
 }
@@ -820,7 +867,7 @@ func (s *Server) compositeStream(w http.ResponseWriter, r *http.Request) {
 	}
 	paths := make([]string, 0, len(raw))
 	for _, p := range raw {
-		fp, err := s.materialize(p)
+		fp, err := s.mediaInput(p)
 		if err != nil {
 			writeJSON(w, 400, map[string]any{"error": "bad path"})
 			return
@@ -839,7 +886,7 @@ func (s *Server) compositeStream(w http.ResponseWriter, r *http.Request) {
 	tail, _ := strconv.ParseFloat(q.Get("tail"), 64)
 	off, _ := strconv.ParseFloat(q.Get("off"), 64)
 	req := media.CompRequest{Paths: paths, Quality: qv, Tail: tail, Offset: off,
-		Prefetch: q.Get("prefetch") == "1"}
+		Prefetch: q.Get("prefetch") == "1", Codec: s.videoCodec()}
 	s.Comp.Stream(r.Context(), w, r, req)
 }
 
@@ -855,9 +902,11 @@ func (s *Server) resolveMany(list []string) []string {
 	return out
 }
 
-// materialize 把镜像里的片段落到 stage 目录，供 ffmpeg 当普通文件读。
+// materializeTo 把镜像里的片段落到指定目录，供 ffmpeg 当普通可 seek 文件读。
 // 文件名按（相对路径 + 大小 + mtime）哈希，重复请求直接复用。
-func (s *Server) materialize(mediaPath string) (string, error) {
+// 硬件 ffmpeg（rkmpp 定制构建）只支持 file/pipe 协议、无 http，故合成输入必须是
+// 可 seek 的本地文件；3.2.332 把该目录指向 tmpfs（RAM），数据盘零二次写入。
+func (s *Server) materializeTo(dir, mediaPath string) (string, error) {
 	cat, name, fn, ok := parseMediaURL(mediaPath)
 	if !ok {
 		return "", fmt.Errorf("bad path")
@@ -883,14 +932,14 @@ func (s *Server) materialize(mediaPath string) (string, error) {
 	}
 	size, mtime := rd.Size(), rd.ModTime()
 	h := sha256.Sum256([]byte(fmt.Sprintf("%s|%d|%d", imgRel, size, mtime)))
-	out := filepath.Join(s.Cfg.StageDir, hex.EncodeToString(h[:])[:20]+".mp4")
+	out := filepath.Join(dir, hex.EncodeToString(h[:])[:20]+".mp4")
 	if st, err := os.Stat(out); err == nil && st.Size() == size {
 		return out, nil
 	}
-	_ = os.MkdirAll(s.Cfg.StageDir, 0o755)
+	_ = os.MkdirAll(dir, 0o755)
 	// 并发请求同一片段时各自写各自的临时文件，最后 rename 覆盖，
 	// 避免两个 io.Copy 抢同一个 .part 写坏缓存。
-	tmp, err := os.CreateTemp(s.Cfg.StageDir, hex.EncodeToString(h[:])[:16]+"-*.part")
+	tmp, err := os.CreateTemp(dir, hex.EncodeToString(h[:])[:16]+"-*.part")
 	if err != nil {
 		return "", err
 	}
@@ -911,6 +960,56 @@ func (s *Server) materialize(mediaPath string) (string, error) {
 	return out, nil
 }
 
+// materialize 落到数据盘 stage（仅导出/遥测等偶发、需长期复用的场景）。
+func (s *Server) materialize(mediaPath string) (string, error) {
+	return s.materializeTo(s.Cfg.StageDir, mediaPath)
+}
+
+// ramStageDir 是 tmpfs（RAM）上的合成输入暂存目录：ffmpeg 读可 seek 本地文件，
+// 但写入只发生在内存，数据盘零二次写，彻底避开与车机写入抢盘。
+func (s *Server) ramStageDir() string {
+	return "/tmp/tsl-stage"
+}
+
+// gcRamStage 限制 RAM 暂存总量，超出按最旧优先 unlink。Linux 下 unlink 已打开的
+// 文件不影响正在读它的 ffmpeg（fd 持有数据到关闭），故可安全即时回收。
+func (s *Server) gcRamStage(dir string, capBytes int64) {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	type fi struct {
+		name string
+		size int64
+		mod  time.Time
+	}
+	var files []fi
+	var total int64
+	for _, e := range ents {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".mp4") {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		files = append(files, fi{e.Name(), info.Size(), info.ModTime()})
+		total += info.Size()
+	}
+	if total <= capBytes {
+		return
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].mod.Before(files[j].mod) })
+	for _, f := range files {
+		if total <= capBytes {
+			break
+		}
+		if os.Remove(filepath.Join(dir, f.name)) == nil {
+			total -= f.size
+		}
+	}
+}
+
 // ---------- 设置 ----------
 
 func (s *Server) settingsAPI(w http.ResponseWriter, r *http.Request) {
@@ -929,6 +1028,7 @@ func (s *Server) settingsAPI(w http.ResponseWriter, r *http.Request) {
 			"archive_interval_min":  st.ArchiveIntervalMin,
 			"prewarm_resume_min":    st.PrewarmResumeMin, "prewarm_qs": st.PrewarmQs,
 			"play_unlimited": st.PlayUnlimited, "drive_lock": st.DriveLock,
+			"video_codec":  normCodec(st.VideoCodec),
 			"auto_checked": 0, "auto_msg": "",
 		})
 	case http.MethodPost:
@@ -1000,6 +1100,17 @@ func (s *Server) savePatch(raw map[string]any) {
 	})
 }
 
+// normCodec 归一化视频编码取值：只有 hevc 才是 H.265，其余一律 H.264。
+func normCodec(c string) string {
+	if c == "hevc" {
+		return "hevc"
+	}
+	return "h264"
+}
+
+// videoCodec 返回当前全局视频编码（播放合成/预热/导出统一使用）。
+func (s *Server) videoCodec() string { return normCodec(s.Settings.Load().VideoCodec) }
+
 func num(v any) (float64, bool) {
 	switch x := v.(type) {
 	case float64:
@@ -1044,6 +1155,13 @@ func (s *Server) driveLock(w http.ResponseWriter, r *http.Request) {
 			if v, ok := raw["comp_preheat"].(bool); ok {
 				x.CompPreheat = v
 			}
+			if v, ok := raw["video_codec"].(string); ok {
+				if v == "hevc" {
+					x.VideoCodec = "hevc"
+				} else {
+					x.VideoCodec = "h264"
+				}
+			}
 			for key, dst := range map[string]*int{
 				"q_slots": &x.QSlots, "car_slots": &x.CarSlots, "enc_threads": &x.EncThreads,
 				"bitrate_pct": &x.BitratePct, "nice": &x.Nice,
@@ -1068,6 +1186,7 @@ func (s *Server) driveLockState(st sentryconfig.Settings) map[string]any {
 		"play_unlimited": st.PlayUnlimited, "cpu_cores": st.CPUCores, "q_slots": st.QSlots,
 		"car_slots": st.CarSlots, "enc_threads": st.EncThreads, "bitrate_pct": st.BitratePct,
 		"ramp": st.Ramp, "comp_preheat": st.CompPreheat, "locked": carWriting && st.DriveLock,
+		"video_codec": normCodec(st.VideoCodec),
 		"limits": map[string]any{"q": st.QSlots, "car": st.CarSlots, "cpu": st.CPUCores,
 			"ramp": st.Ramp, "enc": st.EncThreads, "nice": st.Nice, "bitrate": st.BitratePct},
 		"car_writing": carWriting, "sentry_writing": false, "parked_recording": false,
@@ -1221,7 +1340,7 @@ func (s *Server) storageStatus(w http.ResponseWriter, r *http.Request) {
 		"udc": g.UDC, "state": g.State, "speed": g.Speed, "speed_text": g.SpeedText,
 		"max_text": g.MaxText, "otg_kind": "configfs", "lun_backed": g.LUNBacked,
 		"lun_name": g.LUNName, "host_connected": g.HostConnected, "attached": g.LUNBacked && g.UDC != "",
-		"guard": map[string]any{"enabled": true},
+		"guard": s.spaceGuardSnapshot(),
 		"img":   s.Cfg.ImgPath, "img_size": imgSize, "img_used": imgUsed, "img_configured": imgSize > 0,
 		"gadget_serial": g.Serial, "volume_serial": "",
 		"archive": s.Cfg.DataDir, "source": "", "disks": []any{},
@@ -1323,12 +1442,37 @@ func (s *Server) usbDetach(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true, "attached": true, "msg": "已恢复车机导出"})
 }
 
-func (s *Server) carWriting() bool {
-	st, err := os.Stat(s.Cfg.ImgPath)
-	if err != nil {
-		return false
+func (s *Server) carState() (online, writing bool) {
+	s.carMu.Lock()
+	defer s.carMu.Unlock()
+	if !s.carAt.IsZero() && time.Since(s.carAt) < 2*time.Second {
+		return s.carOnlineV, s.carWriteV
 	}
-	return time.Since(st.ModTime()) < 30*time.Second
+	g := gadget.ReadStatus("")
+	online = g.UDC != "" && g.HostConnected && g.State != "not attached"
+	if st, err := os.Stat(s.Cfg.ImgPath); err == nil {
+		writing = time.Since(st.ModTime()) < 30*time.Second
+	}
+	s.carAt, s.carOnlineV, s.carWriteV = time.Now(), online, writing
+	return online, writing
+}
+
+// carWriting 表示车机最近 30 秒内写过镜像；用于导出/缝合等互斥操作。
+func (s *Server) carWriting() bool {
+	_, w := s.carState()
+	return w
+}
+
+// carOnline 表示车机/电脑已经枚举成 USB 主机（UDC 已绑定且不是 not attached）。
+// 只要车机在线，后台派生转码、预合成、缩略图都应让路；不能只等“正在写”的 30 秒窗口。
+func (s *Server) carOnline() bool {
+	o, _ := s.carState()
+	return o
+}
+
+func (s *Server) carBusy() bool {
+	o, w := s.carState()
+	return o || w
 }
 
 func (s *Server) usbImgAge() float64 {
@@ -1418,6 +1562,54 @@ func clientIP(r *http.Request) string {
 }
 
 // ---------- 工具 ----------
+
+// mediaInput 返回供 ffmpeg/ffprobe 合成的输入：
+//  1. 本地已有缓存 → 直接用；
+//  2. 定制 ffmpeg 带 http 协议（3.2.333 全功能构建）→ 直接喂回环 /media URL，
+//     serveMedia 支持 Range，镜像裸流边读边解，数据盘与 tmpfs 都不落副本（真零拷贝）；
+//  3. 老 file/pipe 版 ffmpeg → 退回 RAM(tmpfs) 暂存，绝不写数据盘。
+func (s *Server) mediaInput(mediaPath string) (string, error) {
+	cat, name, fn, ok := parseMediaURL(mediaPath)
+	if !ok {
+		return "", fmt.Errorf("bad path")
+	}
+	if local, imgRel := s.resolve(cat, name, fn); local != "" {
+		return local, nil
+	} else if imgRel != "" && s.selfBase != "" && s.Comp != nil && s.Comp.ProtoOK() {
+		return s.selfBase + "/media/" + cat + "/" + name + "/" + fn, nil
+	}
+	dir := s.ramStageDir()
+	p, err := s.materializeTo(dir, mediaPath)
+	if err != nil {
+		return "", err
+	}
+	s.gcRamStage(dir, 384<<20) // RAM 暂存上限 384MB，超出最旧优先回收
+	return p, nil
+}
+
+// mediaStat 给合成缓存键提供源的大小/mtime：URL 走镜像元数据，本地路径走 os.Stat。
+func (s *Server) mediaStat(path string) (int64, int64, bool) {
+	if strings.HasPrefix(path, "http://") || strings.HasPrefix(path, "https://") {
+		rel := strings.TrimPrefix(path, s.selfBase)
+		rel = strings.TrimPrefix(rel, "/media/")
+		cat, name, fn, ok := splitMedia(rel)
+		if !ok {
+			return 0, 0, false
+		}
+		_, imgRel := s.resolve(cat, name, fn)
+		if imgRel == "" {
+			return 0, 0, false
+		}
+		if src := s.imgSrc(); src != nil {
+			return src.Stat(imgRel)
+		}
+		return 0, 0, false
+	}
+	if st, err := os.Stat(path); err == nil {
+		return st.Size(), st.ModTime().Unix(), true
+	}
+	return 0, 0, false
+}
 
 func splitMedia(rel string) (cat, name, fn string, ok bool) {
 	parts := strings.Split(rel, "/")

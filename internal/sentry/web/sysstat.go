@@ -26,6 +26,7 @@ type statSample struct {
 	cpuTotal, cpuIdle uint64
 	ioRead, ioWrite   int64
 	netRx, netTx      int64
+	transTicks        map[int]uint64
 }
 
 // readNetBytes 汇总非 lo 接口收发字节 (顶栏网速用)
@@ -134,20 +135,73 @@ func blockTotal(path string) int64 {
 	return total
 }
 
+// ffmpegTicks 返回每个 ffmpeg 进程累计占用的 CPU 时间（jiffies）。
+// 与 /proc/stat 的整机 jiffies 增量相除，即为「转码占整机 CPU 百分比」。
+func ffmpegTicks() map[int]uint64 {
+	out := map[int]uint64{}
+	dirs, err := os.ReadDir("/proc")
+	if err != nil {
+		return out
+	}
+	for _, d := range dirs {
+		name := d.Name()
+		if !d.IsDir() || len(name) == 0 || name[0] < '0' || name[0] > '9' {
+			continue
+		}
+		cb, err := os.ReadFile("/proc/" + name + "/cmdline")
+		if err != nil || len(cb) == 0 {
+			continue
+		}
+		cmd := strings.ReplaceAll(string(cb), "\x00", " ")
+		if !strings.Contains(cmd, "ffmpeg") {
+			continue
+		}
+		b, err := os.ReadFile("/proc/" + name + "/stat")
+		if err != nil || len(b) == 0 {
+			continue
+		}
+		s := string(b)
+		i := strings.LastIndexByte(s, ')')
+		if i < 0 {
+			continue
+		}
+		f := strings.Fields(s[i+1:])
+		if len(f) < 13 {
+			continue
+		}
+		ut, _ := strconv.ParseUint(f[11], 10, 64) // utime
+		st, _ := strconv.ParseUint(f[12], 10, 64) // stime
+		pid, _ := strconv.Atoi(name)
+		out[pid] = ut + st
+	}
+	return out
+}
+
 // sysStats 返回温度/CPU/内存/转码进程/磁盘读写/硬转自检。
 func (s *Server) sysStats() map[string]any {
 	total, idle := readCPUTicks()
 	ioR, ioW := readDiskBytes()
 	nR, nT := readNetBytes()
+	transTicks := ffmpegTicks()
 	now := time.Now()
 	sysMu.Lock()
 	prev := sysPrev
 	cpuPct := -1.0
+	transPct := -1.0
 	ioRPct, ioWPct := int64(0), int64(0)
 	netRPct, netTPct := int64(0), int64(0)
 	if !prev.at.IsZero() && total > prev.cpuTotal && now.Sub(prev.at) >= time.Second {
 		if d := total - prev.cpuTotal; d > 0 {
 			cpuPct = float64(d-(idle-prev.cpuIdle)) / float64(d) * 100
+			if prev.transTicks != nil {
+				var used uint64
+				for pid, t := range transTicks {
+					if p, ok := prev.transTicks[pid]; ok && t >= p {
+						used += t - p
+					}
+				}
+				transPct = float64(used) / float64(d) * 100
+			}
 		}
 		if dt := now.Sub(prev.at).Seconds(); dt > 0 {
 			if ioR >= prev.ioRead {
@@ -164,16 +218,21 @@ func (s *Server) sysStats() map[string]any {
 			}
 		}
 	}
-	sysPrev = statSample{at: now, cpuTotal: total, cpuIdle: idle, ioRead: ioR, ioWrite: ioW, netRx: nR, netTx: nT}
+	sysPrev = statSample{at: now, cpuTotal: total, cpuIdle: idle, ioRead: ioR, ioWrite: ioW, netRx: nR, netTx: nT, transTicks: transTicks}
 	sysMu.Unlock()
 
 	memUsed, memTotal := readMem()
+	emmcUsed, emmcTotal := blockUsage("/")
 	out := map[string]any{
 		"mem_used": memUsed, "mem_total": memTotal,
-		"trans_n": ffmpegCount(),
+		"emmc_used": emmcUsed, "emmc_total": emmcTotal,
+		"trans_n": len(transTicks),
 		"io_read": ioRPct, "io_write": ioWPct,
 		"net_rx": netRPct, "net_tx": netTPct,
 		"hw": map[string]any{"ok": hwOK(s.Cfg.VPUFFmpeg)},
+	}
+	if transPct >= 0 {
+		out["trans_pct"] = int(transPct + 0.5)
 	}
 	if t := cpuTemp(); t != nil {
 		out["cpu_temp"] = *t

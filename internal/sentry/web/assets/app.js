@@ -338,9 +338,61 @@ function dbgLoad() {
       + ' · 实测下行 ' + (netSpeed ? netSpeed.toFixed(1) + 'Mbps' : '测速中…') + (c.rtt ? ' · RTT ' + c.rtt + 'ms' : '');
   }
 }
+/* 播放详细信息叠加层: 播放页 vcell 与总览 ovcell 共用; 开关在 设置→视频播放详细信息 */
+function attachDbg(cell, vid) {
+  if (!cell || !vid) return null;
+  let dbg = cell.querySelector('.vdbg');
+  if (!dbg) {
+    dbg = document.createElement('div');
+    dbg.className = 'vdbg';
+    cell.appendChild(dbg);
+  }
+  dbg.style.display = dbgPlay ? '' : 'none';
+  if (dbg._timer) return dbg;
+  let fc = 0, fps = 0, lastF = performance.now();
+  const onVFrame = () => {
+    fc++; const n = performance.now();
+    if (n - lastF >= 1000) { fps = Math.round(fc * 1000 / (n - lastF)); fc = 0; lastF = n; }
+    if (vid.requestVideoFrameCallback && vid.isConnected) vid.requestVideoFrameCallback(onVFrame);
+  };
+  if (vid.requestVideoFrameCallback) vid.requestVideoFrameCallback(onVFrame);
+  const tick = () => {
+    if (!dbgPlay) return;
+    if (!vid.isConnected) { if (dbg._timer) clearInterval(dbg._timer); dbg._timer = null; return; }
+    let buf = 0;
+    try { if (vid.buffered.length) buf = Math.max(0, vid.buffered.end(vid.buffered.length - 1) - vid.currentTime); } catch (e) {}
+    let drop = '—';
+    try { if (vid.getVideoPlaybackQuality) drop = vid.getVideoPlaybackQuality().droppedVideoFrames; } catch (e) {}
+    const w = vid.videoWidth || 0, h = vid.videoHeight || 0;
+    /* 总览格按 ovQ 显示所选档; 播放页按 effQ。实际档按服务端真实宽度判定:
+       360p=640宽, 480p=854宽, 720p=1280宽, 1080p=1920宽; 合成画布固定 1440 宽 */
+    const qsel = cell.classList.contains('ovcell') ? ovQ : effQ();
+    let actual;
+    if (vid._composite || cell._composite) actual = '合成';
+    else if (!w) actual = '—';
+    else if (Math.abs(w - 640) <= 12) actual = '360p';
+    else if (Math.abs(w - 854) <= 14) actual = '480p';
+    else if (Math.abs(w - 1280) <= 16) actual = '720p';
+    else if (Math.abs(w - 1920) <= 18) actual = '1080p';
+    else actual = '原画';
+    const dur = isFinite(vid.duration) && vid.duration ? Math.round(vid.duration) : '—';
+    const net = netSpeed ? ('实测' + netSpeed.toFixed(1) + 'Mbps') : '测速中…';
+    dbg.textContent = '选' + qName(qsel) + ' · 实际' + actual + ' ' + (w ? w + '×' + h : '—') + ' · ' + fps + 'fps · 缓冲' + buf.toFixed(1) + 's';
+    dbg.appendChild(document.createElement('br'));
+    dbg.appendChild(document.createTextNode('丢帧' + drop + ' · ' + Math.round(vid.currentTime) + '/' + dur + 's · ' + netKind() + ' · ' + net));
+  };
+  dbg._timer = setInterval(tick, 1000);
+  setTimeout(() => { if (dbgPlay) tick(); }, 600);
+  vid.addEventListener('emptied', () => { if (dbg._timer) clearInterval(dbg._timer); dbg._timer = null; });
+  return dbg;
+}
 function setDbgPlay(on) {
   dbgPlay = !!on;
   localStorage.setItem(DBG_KEY, on ? '1' : '0');
+  document.querySelectorAll('.vcell,.ovcell').forEach(c => {
+    const v = c.querySelector('video');
+    if (v) attachDbg(c, v);
+  });
   document.querySelectorAll('.vdbg').forEach(d => { d.style.display = on ? '' : 'none'; });
   if (on) measureSpeed();
   toast(on ? '已开启视频播放详细信息' : '已关闭视频播放详细信息');
@@ -849,7 +901,8 @@ async function load() {
   else if (want === ALL_CAT || (want && data[want])) currentCat = want;
   else currentCat = ALL_CAT;
   renderTabs();
-  document.getElementById('stat').textContent = `${t('缓存')} ${totalDisplayCount()} ${t('条')}`;
+  const statEl = document.getElementById('stat');
+  if (statEl) statEl.textContent = `${t('缓存')} ${totalDisplayCount()} ${t('条')}`;
   lastSig = sigOf(data);
   renderQSel();
   render(currentCat);
@@ -1668,6 +1721,36 @@ function ovSetQuality(q, opts) {
   });
   try { if (!vs.some(v => v._composite)) fetch('/api/kick', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ paths: vs.map(v => v._base), q: q }) }).catch(() => {}); } catch (e) {}
+  ovWatchVariants(gen, q);
+}
+/* 总览换了非原画档: 派生档转好后原地热切, 不靠 duration 猜(原画也是 60 秒) */
+function ovWatchVariants(gen, q) {
+  const vs = ovVids().filter(v => !v._composite && v._base);
+  if (!vs.length || q === 'orig') return;
+  let tries = 0;
+  const tick = () => {
+    if (gen !== ovGen || ovQ !== q) return;
+    if (++tries > 150) return;
+    const live = vs.filter(v => v.isConnected);
+    if (!live.length) return;
+    fetch('/api/variant_state?u=' + encodeURIComponent(live[0]._base) + '&q=' + encodeURIComponent(q), {cache: 'no-store'})
+      .then(r => r.json()).then(d => {
+        if (gen !== ovGen || ovQ !== q) return;
+        if (!(d && d.ok && d.full)) { setTimeout(tick, 2000); return; }
+        live.forEach(v => {
+          if (!v.isConnected) return;
+          const at = v.currentTime || 0, playing = !v.paused;
+          v._qswapped = true;
+          v.src = v._base + (v._base.indexOf('?') >= 0 ? '&' : '?') + 'q=' + q + '&hot=1&t=' + Date.now();
+          v.addEventListener('loadedmetadata', () => {
+            try { v.currentTime = Math.min(at, Math.max(0, (v.duration || 0) - 0.3)); } catch (e) {}
+            if (playing) v.play().catch(() => {});
+          }, { once: true });
+        });
+        ovBadge(ovQLabel(q) + ' 已就绪');
+      }).catch(() => setTimeout(tick, 2000));
+  };
+  setTimeout(tick, 2500);
 }
 function ovCycleQ() {
   const vs = ovVids();
@@ -1745,6 +1828,7 @@ function ovBuildGrid(ev, ix, keepHold) {
     vid.muted = true; vid.defaultMuted = true; vid.playsInline = true; vid.preload = 'auto';
     vid.setAttribute('playsinline', ''); vid.setAttribute('webkit-playsinline', 'true');
     cell.appendChild(vid);
+    attachDbg(cell, vid);
     /* A-4.1: 合成单格专用隐藏 B 解码器; 六路原生时保持空置, 避免 12 个解码器 */
     const nvid = document.createElement('video');
     nvid.muted = true; nvid.defaultMuted = true; nvid.playsInline = true; nvid.preload = 'auto';
@@ -2657,10 +2741,20 @@ async function refreshLive() {
       const tc = tp == null ? '' : tp > 70 ? '#e8443f' : tp < 40 ? '#4cc38a' : '';
       const mem = (sy && sy.mem_total > 0)
         ? gb(sy.mem_used) + '<span class="u">/' + gb(sy.mem_total) + '</span>' : '—';
+      /* eMMC 系统盘: 程序、派生档缓存都在这; 快满时染色提醒 */
+      const gb1 = n => (n / 1073741824).toFixed(1);
+      const emmcTotal = (sy && sy.emmc_total) || 0;
+      const emmcUsed = (sy && sy.emmc_used) || 0;
+      const emmcPct = emmcTotal > 0 ? emmcUsed * 100 / emmcTotal : 0;
+      const emmc = emmcTotal > 0
+        ? gb1(emmcUsed) + '<span class="u">/' + gb1(emmcTotal) + 'GB</span>' : '—';
+      const emmcColor = emmcPct > 90 ? '#e8443f' : emmcPct > 75 ? '#e8a13f' : '';
       /* 转码 CPU: 与 CPU 格同口径(整机百分比), ×N 是当前转码进程数; 空闲显示"空闲" */
       const trn = (sy && sy.trans_n) || 0;
       const trv = !sy ? '—'
-        : (trn > 0 && sy.trans_pct != null ? sy.trans_pct + '%<span class="u">×' + trn + '</span>' : '空闲');
+        : (trn > 0
+          ? (sy.trans_pct != null ? sy.trans_pct + '%<span class="u">×' + trn + '</span>' : '×' + trn + '<span class="u">路</span>')
+          : '空闲');
       const trc = (sy && sy.trans_pct > 60) ? '#e8a13f' : '';
       /* 磁盘读写: USB盘+系统盘合计, MB/s 一位小数; 悬停看字节精确值 */
       const ios = (sy && sy.io_read != null)
@@ -2674,10 +2768,12 @@ async function refreshLive() {
         cell('温度', tp != null ? tp + '°C' : '—', tc) +
         cell('CPU', (sy && sy.cpu_pct != null) ? sy.cpu_pct + '%' : '—') +
         cell('内存', mem) +
+        cell('eMMC', emmc, emmcColor) +
         cell('转码', trv, trc) +
         cell('读写', ios) +
         cell('硬转', hwv, hwc);
-      const trEl = syEl.children[3], ioEl = syEl.children[4], hwEl = syEl.children[5];
+      const emEl = syEl.children[3], trEl = syEl.children[4], ioEl = syEl.children[5], hwEl = syEl.children[6];
+      if (emEl) emEl.title = t('eMMC 系统盘占用 (程序 + 派生档缓存)');
       if (trEl) trEl.title = t('转码进程占整机 CPU 的百分比 (ffmpeg 硬解硬编), ×N 为进程数');
       if (ioEl) ioEl.title = t('磁盘读取/写入速率 (USB 硬盘 + 系统盘合计)');
       if (hwEl) hwEl.title = (hw && hw.detail) || 'rkmpp 硬解硬编自检';
@@ -3440,41 +3536,7 @@ function renderClip() {
     }
     const lb = document.createElement('span'); lb.className = 'clabel'; lb.textContent = camShort(v.cam);
     cell.appendChild(vid); cell.appendChild(cl); cell.appendChild(lb);
-    /* 调试: 单格播放详细信息 (档位/分辨率/实时帧率/缓冲/丢帧/进度/网速), 开关在 个性化→调试 */
-    const dbg = document.createElement('div'); dbg.className = 'vdbg';
-    if (!dbgPlay) dbg.style.display = 'none';
-    cell.appendChild(dbg);
-    {
-      let fc = 0, fps = 0, lastF = performance.now();
-      const onVFrame = () => {
-        fc++; const n = performance.now();
-        if (n - lastF >= 1000) { fps = Math.round(fc * 1000 / (n - lastF)); fc = 0; lastF = n; }
-        if (vid.requestVideoFrameCallback && vid.isConnected) vid.requestVideoFrameCallback(onVFrame);
-      };
-      if (vid.requestVideoFrameCallback) vid.requestVideoFrameCallback(onVFrame);
-      let dbgTimer = null;
-      const dbgTick = () => {
-        if (!dbgPlay) return;
-        if (!vid.isConnected) { if (dbgTimer) clearInterval(dbgTimer); return; }
-        let buf = 0;
-        try { if (vid.buffered.length) buf = Math.max(0, vid.buffered.end(vid.buffered.length - 1) - vid.currentTime); } catch (e) {}
-        let drop = '—';
-        try { if (vid.getVideoPlaybackQuality) drop = vid.getVideoPlaybackQuality().droppedVideoFrames; } catch (e) {}
-        const w = vid.videoWidth || 0, h = vid.videoHeight || 0;
-        /* 按实际像素宽度判档: 只有命中转码档的目标宽度才标档, 其余一律算原画 */
-        const actual = !w ? '—' : (Math.abs(w - 480) <= 6 ? '360p'
-                        : Math.abs(w - 640) <= 10 ? '480p'
-                        : Math.abs(w - 960) <= 14 ? '720p' : '原画');
-        const dur = isFinite(vid.duration) && vid.duration ? Math.round(vid.duration) : '—';
-        const net = netSpeed ? ('实测' + netSpeed.toFixed(1) + 'Mbps') : '测速中…';
-        dbg.textContent = '选' + qName(effQ()) + ' · 实际' + actual + ' ' + (w ? w + '×' + h : '—') + ' · ' + fps + 'fps · 缓冲' + buf.toFixed(1) + 's';
-        dbg.appendChild(document.createElement('br'));
-        dbg.appendChild(document.createTextNode('丢帧' + drop + ' · ' + Math.round(vid.currentTime) + '/' + dur + 's · ' + netKind() + ' · ' + net));
-      };
-      dbgTimer = setInterval(dbgTick, 1000);
-      setTimeout(() => { if (dbgPlay) dbgTick(); }, 600);
-      vid.addEventListener('emptied', () => clearInterval(dbgTimer));
-    }
+    attachDbg(cell, vid);
     cell.onclick = () => focusCell(cell);
     /* 单路: 拿到真实宽高后按画面比例重算格子高度 (4:3 片源不再被裁) */
     if (shown.length === 1) {
@@ -5131,7 +5193,7 @@ function waitFullQ(vid, qAt) {
   let tries = 0;
   const go = () => {
     if (!vid.isConnected || curQ !== qAt || vid._preview) { vid._waitFullQ = ''; return; }
-    if (++tries > 40) { vid._waitFullQ = ''; return; }  // 最多等 60 秒, 之后保持现状
+    if (++tries > 120) { vid._waitFullQ = ''; return; }  // 最多等 3 分钟(盒子转码约 1 分钟)
     variantStateOf(vid, (d) => {
       if (!vid.isConnected || curQ !== qAt || vid._preview) { vid._waitFullQ = ''; return; }
       if (!(d && d.ok && d.full)) { setTimeout(go, 1500); return; }
@@ -5370,6 +5432,66 @@ function toast(msg) {
   box.textContent = t(msg); box.style.display = 'block';
   setTimeout(() => box.style.display = 'none', 2500);
 }
+/* ---------- 个性化系统优化: 实时日志回传 (设置→系统优化, 服务端 settings.json) ---------- */
+function logShipRender(j) {
+  if (!j) return;
+  const on = document.getElementById('lgship-on');
+  if (on) on.checked = !!j.enabled;
+  const u = document.getElementById('lgship-url');
+  if (u && j.url !== undefined && document.activeElement !== u) u.value = j.url || '';
+  const it = document.getElementById('lgship-int');
+  if (it && j.interval_sec) it.value = String(j.interval_sec);
+  const st = document.getElementById('lgship-stat');
+  if (st) {
+    const q = [j.enabled ? '已开启' : '未开启'];
+    if (j.url) q.push('目标 ' + j.url);
+    if (j.interval_sec) q.push('每 ' + j.interval_sec + ' 秒');
+    q.push('已传 ' + (j.pushed || 0) + ' 行');
+    q.push('积压 ' + (j.queued || 0));
+    if (j.last_ok) q.push('上次成功 ' + j.last_ok);
+    if (j.last_err) q.push('错误: ' + j.last_err);
+    st.textContent = q.join(' · ');
+  }
+}
+function logShipLoad() {
+  fetch('/api/logs/ship', { cache: 'no-store' }).then(r => r.json()).then(logShipRender).catch(() => {});
+}
+function logShipBody(enabled) {
+  const u = document.getElementById('lgship-url');
+  const it = document.getElementById('lgship-int');
+  return { enabled: !!enabled, url: (u ? u.value : '').trim(), interval_sec: it ? +it.value : 5 };
+}
+function logShipSend(body, tip) {
+  const msg = document.getElementById('lgship-msg');
+  fetch('/api/logs/ship', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    .then(r => r.json())
+    .then(j => {
+      if (msg) msg.textContent = j.ok ? (tip || '已保存') : ('失败: ' + (j.msg || ''));
+      logShipLoad();
+    })
+    .catch(e => { if (msg) msg.textContent = '保存失败: ' + e; });
+}
+function logShipToggle(v) { logShipSend(logShipBody(v), v ? '已开启回传' : '已关闭回传'); }
+function logShipSave() {
+  const on = document.getElementById('lgship-on');
+  logShipSend(logShipBody(on && on.checked), '已保存');
+}
+function logShipTest() {
+  const msg = document.getElementById('lgship-msg');
+  fetch('/api/logs/test', { method: 'POST' })
+    .then(r => r.json())
+    .then(j => { if (msg) msg.textContent = j.ok ? ('测试已发送 ' + (j.sent || 0) + ' 行') : ('失败: ' + (j.msg || '')); })
+    .catch(e => { if (msg) msg.textContent = '测试失败: ' + e; });
+}
+function logTailLoad() {
+  fetch('/api/logs/tail?n=150', { cache: 'no-store' }).then(r => r.json()).then(j => {
+    const box = document.getElementById('lgship-log');
+    if (!box) return;
+    const lines = j.lines || [];
+    box.textContent = lines.length ? lines.join('\n') : '暂无日志';
+    box.scrollTop = box.scrollHeight;
+  }).catch(() => {});
+}
 function doLogout() {
   if (!confirm(t('确定要退出登录吗？'))) return;
   location.href = '/logout';
@@ -5377,8 +5499,8 @@ function doLogout() {
 let storageTimer = null;
 function stab(which) {
   /* 一个页签可以带多块内容: 车辆个性化=锁车语音+涂装, 设置=风扇+杂项 */
-  const GROUPS = { car: ['audio', 'wraps'], settings: ['debug', 'skin', 'lang', 'update'], doctor: ['doctor'] };
-  const ALL = ['net', 'files', 'audio', 'wraps', 'notify', 'app', 'auth', 'doctor', 'lang', 'skin', 'brand', 'debug', 'update'];
+  const GROUPS = { car: ['audio', 'wraps'], settings: ['opt', 'debug', 'skin', 'lang', 'update'], doctor: ['doctor'] };
+  const ALL = ['net', 'files', 'audio', 'wraps', 'notify', 'app', 'auth', 'doctor', 'lang', 'skin', 'brand', 'opt', 'debug', 'update', 'carplay'];
   const show = GROUPS[which] || [which];
   ALL.forEach(k => {
     const t = document.getElementById('tab-' + k);
@@ -5391,6 +5513,8 @@ function stab(which) {
   if (storageTimer) { clearInterval(storageTimer); storageTimer = null; }
   if (which === 'settings') {
     topstatUI();
+    loadDriveLock();
+    logShipLoad();
     dbgLoad();
     applyStyle(savedStyle());
     renderLangGrid();
@@ -5409,6 +5533,7 @@ function stab(which) {
   if (which === 'car') { refreshWraps(); refreshCarUsb(); }
   if (which === 'skin') applyStyle(savedStyle());
   if (which === 'debug') dbgLoad();
+  if (which === 'carplay') cpLoad();
   if (which === 'update') { otaCheck(false); autoLoad(); }
 }
 
@@ -7326,6 +7451,8 @@ async function loadDriveLock() {
     setcb('playunlimited-on', j.play_unlimited !== false);
     setcb('ramp-on', !!j.ramp);
     setcb('comppreheat-on', j.comp_preheat !== false);
+    const vc = j.video_codec === 'hevc' ? 'hevc' : 'h264';
+    document.querySelectorAll('input[name=vidcodec],input[name=vidcodec2]').forEach(el => { el.checked = el.value === vc; });
     const cores = (j.cpu_cores || '0-3');
     const has = cores === '0-3' ? ['0','1','2','3'] : cores.split(',');
     document.querySelectorAll('.cpu-core').forEach(cb => cb.checked = has.includes(cb.value));
@@ -7342,6 +7469,15 @@ async function loadDriveLock() {
     }
   } catch (e) {}
 }
+async function saveVideoCodec(v) {
+  const codec = v === 'hevc' ? 'hevc' : 'h264';
+  try {
+    const j = await (await fetch('/api/drive_lock', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({video_codec: codec})})).json();
+    if (!j || !j.ok) { toast('❌ 视频编码保存失败'); return; }
+    toast(codec === 'hevc' ? '✅ 已切换 H.265（新合成/导出生效）' : '✅ 已切换 H.264');
+    loadDriveLock();
+  } catch (e) { toast('❌ 视频编码保存失败'); }
+}
 async function savePerfLimits() {
   const cores = [...document.querySelectorAll('.cpu-core:checked')].map(x => x.value);
   if (!cores.length) { toast('❌ 至少选一个 CPU 核心'); return; }
@@ -7355,7 +7491,8 @@ async function savePerfLimits() {
     q_slots: num('qslots'), car_slots: num('carslots'), enc_threads: num('encthreads'),
     bitrate_pct: pct,
     ramp: document.getElementById('ramp-on').checked,
-    comp_preheat: document.getElementById('comppreheat-on').checked
+    comp_preheat: document.getElementById('comppreheat-on').checked,
+    video_codec: (document.querySelector('input[name=vidcodec]:checked') || {}).value || 'h264'
   };
   try {
     const j = await (await fetch('/api/drive_lock', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)})).json();
@@ -7505,3 +7642,134 @@ refreshBrand();
 load();
 // 字体状态预热: 这时还没开播放器, 连接池是空的, 一定能拿到
 loadFontInfo().then(paintFont);
+
+/* ---------- CarPlay(DashPlay): 设置直接内置在个性化面板, 仅保留原生页链接 ---------- */
+function cpURL() { return 'http://' + (location.hostname || 'dashplay.lan') + ':18081/'; }
+function cpQ(id) { return document.getElementById(id); }
+
+/* ---------- CarPlay 设置: 直接读写盒子 /etc/config/dashplay, 不走原生页面 ---------- */
+function cpSetB(id, text, color) {
+  var b = cpQ(id); if (!b) return;
+  b.textContent = text;
+  if (color) b.style.color = color; else b.style.color = '';
+}
+function cpOpenNative() {
+  var u = cpURL();
+  try { window.open(u, '_blank', 'noopener'); } catch (e) { location.href = u; }
+}
+function cpLoad() {
+  fetch('/api/carplay', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (d) {
+    if (!d || !d.ok) return;
+    cpSetB('cp-active', d.running ? '运行中' : (d.active === 'failed' ? '启动失败' : '已停止'), d.running ? '#34c759' : '#e8443f');
+    cpSetB('cp-cert', d.cert ? '已安装' : '缺少（CarPlay 无法启动）', d.cert ? '#34c759' : '#e8443f');
+    cpSetB('cp-ssid', d.ssid ? (d.ssid + (d.channel ? '（信道 ' + d.channel + '）' : '')) : '—');
+    cpSetB('cp-ssid2', d.ssid || '—');
+    cpSetB('cp-ip', d.ip || '—');
+    cpSetB('cp-name', d.name || 'dashplay.lan');
+    cpSetB('cp-vport', d.viewer_port || '18443');
+    var vr = cpQ('cp-viewer-row');
+    if (vr) vr.style.display = d.ip ? 'flex' : 'none';
+    var va = cpQ('cp-viewer');
+    if (va && d.ip) va.href = 'https://' + d.ip + ':' + (d.viewer_port || '18443') + '/';
+    var wr = cpQ('cp-warn');
+    if (wr) { wr.textContent = d.warning || ''; wr.style.display = d.warning ? 'block' : 'none'; }
+    var en = cpQ('cp-enabled'); if (en) en.checked = !!d.running;
+    var te = cpQ('cp-tesla'); if (te) te.checked = !!d.tesla_mode;
+    var sh = cpQ('cp-shared'); if (sh) sh.checked = !!d.shared_lan;
+    var shr = cpQ('cp-shared-row'); if (shr) shr.style.display = d.tesla_mode ? 'none' : '';
+    var shh = cpQ('cp-shared-hint'); if (shh) shh.style.display = d.tesla_mode ? 'none' : '';
+    var au = cpQ('cp-audio'); if (au && d.audio_route) au.value = d.audio_route;
+    var idle = cpQ('cp-idle'); if (idle && d.idle_release !== undefined) idle.value = String(d.idle_release);
+    var up = cpQ('cp-upd'); if (up) up.checked = !!d.update_check;
+    var ni = cpQ('cp-name-in'); if (ni && document.activeElement !== ni && !ni.value) ni.value = d.name || '';
+    var vi = cpQ('cp-vport-in'); if (vi && document.activeElement !== vi && !vi.value) vi.value = d.viewer_port || '';
+    var ph = cpQ('cp-psk-hint');
+    if (ph) ph.textContent = d.psk_set ? '密码已保存；要改直接输入新密码覆盖。' : '还没保存 WiFi 密码，手机无法自动入网。';
+    cpLoadCert();
+  }).catch(function () {});
+}
+function cpSave(patch) {
+  fetch('/api/carplay', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch || {}) })
+    .then(function (r) { return r.json(); }).then(function (d) {
+      if (d && d.ok) { if (d.msg) toast(d.msg); cpLoad(); }
+      else toast((d && d.msg) || '保存失败');
+    }).catch(function () { toast('保存失败'); });
+}
+function cpPower(on) { cpSave({ action: on ? 'power_on' : 'power_off' }); }
+function cpSavePsk() {
+  var p = cpQ('cp-psk');
+  if (!p || !p.value.trim()) { toast('先输入 WiFi 密码'); return; }
+  cpSave({ wifi_psk: p.value.trim() });
+  p.value = '';
+}
+function cpSaveAddr() {
+  var n = cpQ('cp-name-in'), v = cpQ('cp-vport-in'), b = {};
+  if (n && n.value.trim()) b.name = n.value.trim();
+  if (v && v.value.trim()) b.viewer_port = +v.value.trim();
+  if (!Object.keys(b).length) { toast('没有修改'); return; }
+  cpSave(b);
+}
+
+/* ---------- CarPlay HTTPS 证书: DuckDNS + Let's Encrypt ---------- */
+var cpCertTimer = null;
+function cpLoadCert() {
+  if (cpCertTimer) { clearTimeout(cpCertTimer); cpCertTimer = null; }
+  fetch('/api/carplay/cert', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (d) {
+    if (!d || !d.ok) return;
+    var st = d.state || 'idle';
+    var txt = '未配置', color = '';
+    if (st === 'working') { txt = '申请中…'; color = '#f5a623'; }
+    else if (st === 'pending_restart') { txt = '切换中…'; color = '#f5a623'; }
+    else if (st === 'waiting') { txt = '等待联网'; color = '#f5a623'; }
+    else if (d.issued && d.active) { txt = '已启用'; color = '#34c759'; }
+    else if (st === 'error') { txt = '申请失败'; color = '#e8443f'; }
+    else if (d.configured) { txt = '待申请'; color = '#f5a623'; }
+    cpSetB('cp-tls-state', txt, color);
+    cpSetB('cp-tls-issuer', d.issuer || '—');
+    cpSetB('cp-tls-expires', d.expires || '—');
+    cpSetB('cp-tls-record', d.record_address || '—');
+    var u = cpQ('cp-tls-url');
+    if (u) {
+      if (d.url) { u.textContent = d.url; u.href = d.url; u.style.pointerEvents = ''; }
+      else { u.textContent = '—'; u.removeAttribute('href'); u.style.pointerEvents = 'none'; }
+    }
+    var di = cpQ('cp-tls-domain');
+    if (di && document.activeElement !== di && !di.value) di.value = d.domain || '';
+    var ti = cpQ('cp-tls-token');
+    if (ti) ti.placeholder = d.token_set ? 'DuckDNS Token（已保存，留空不改）' : 'DuckDNS Token';
+    var msg = cpQ('cp-tls-msg');
+    if (msg) {
+      msg.textContent = d.msg || (d.issued ? '证书有效，车机打开上面的地址即可。' : '填 DuckDNS 子域名和 Token 后点「保存并申请证书」。');
+      msg.style.color = st === 'error' ? '#e8443f' : '';
+    }
+    var btn = cpQ('cp-tls-issue');
+    if (btn) btn.disabled = st === 'working';
+    if (st === 'working' || st === 'pending_restart') cpCertTimer = setTimeout(cpLoadCert, 5000);
+    else if (st === 'waiting') cpCertTimer = setTimeout(cpLoadCert, 15000);
+  }).catch(function () {});
+}
+function cpIssueCert() {
+  var d = cpQ('cp-tls-domain'), t = cpQ('cp-tls-token');
+  var domain = d ? d.value.trim() : '';
+  if (!domain) { toast('先填 DuckDNS 子域名'); return; }
+  var token = t ? t.value.trim() : '';
+  fetch('/api/carplay/cert', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'issue', domain: domain, token: token })
+  }).then(function (r) { return r.json(); }).then(function (x) {
+    if (x && x.ok) {
+      if (t) t.value = '';
+      toast(x.msg || '正在申请证书');
+      cpLoadCert();
+    } else toast((x && x.msg) || '申请失败');
+  }).catch(function () { toast('申请失败'); });
+}
+
+/* 从 DashPlay 设置页深链到指定页签: /#carplay 或 /#network */
+function openPanelTab(which) {
+  document.getElementById('mask').classList.add('open');
+  document.getElementById('panel').classList.add('open');
+  stab(which);
+}
+if (location.hash === '#carplay') openPanelTab('carplay');
+else if (location.hash === '#network' || location.hash === '#net') openPanelTab('net');

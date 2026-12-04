@@ -1,0 +1,14 @@
+[Unit]
+Description=TSL哨兵云 黑匣子采样（3 秒一次，落盘 eMMC）
+After=local-fs.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/tsf-blackbox.sh
+Restart=always
+RestartSec=3
+Nice=10
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=multi-user.target

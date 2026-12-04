@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"os/exec"
@@ -20,15 +21,20 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/chyou38/tslsentry-go/internal/sentry/memguard"
 )
 
-// CompRequest 是一次合成请求；Paths 必须是本机可读的绝对路径。
+// CompRequest 是一次合成请求；Paths 为本机可 seek 的绝对路径。
+// 3.2.332：镜像原片由上层暂存到 tmpfs（RAM）后传入，数据盘零二次写入。
 type CompRequest struct {
 	Paths    []string
 	Quality  string
 	Tail     float64
 	Offset   float64
 	Prefetch bool
+	// Codec 指定输出编码："h264"（默认）/ "hevc"（H.265 硬编）。
+	Codec string
 }
 
 type compJob struct {
@@ -39,7 +45,9 @@ type compJob struct {
 	qv     string
 	tail   float64
 	offset float64
+	codec  string
 	done   chan struct{}
+	bg     bool // 后台预热任务：车机一上线立即取消；用户点开的合成不取消
 
 	mu    sync.Mutex
 	state string // queued/running/done/error
@@ -57,10 +65,17 @@ type Composite struct {
 	CacheDir  string
 	EvDir     string
 	PartDir   string
+	// Stat 返回路径对应源的大小与修改时间；直读 URL 由镜像元数据给出，
+	// 本地路径回退 os.Stat。用于缓存键，确保原片更新后缓存失效。
+	Stat func(path string) (size, mtime int64, ok bool)
+	// Busy 返回车机是否在线/正在写盘；为真时合成和 remux 都降到最低优先级。
+	Busy func() bool
 
-	hwOnce sync.Once
-	hwOK   bool
-	slot   chan struct{}
+	hwOnce    sync.Once
+	hwOK      bool
+	protoOnce sync.Once
+	protoOK   bool
+	slot      chan struct{}
 
 	mu   sync.Mutex
 	jobs map[string]*compJob
@@ -109,15 +124,49 @@ func (c *Composite) hwAvailable() bool {
 	return c.hwOK
 }
 
+// ProtoOK 探测定制 ffmpeg 是否带 http 协议（3.2.333 起为全功能构建）。
+// 带 http 时合成可直接吃回环 /media 地址，镜像裸流直读，数据盘与 tmpfs 均零副本。
+func (c *Composite) ProtoOK() bool {
+	c.protoOnce.Do(func() {
+		if c.VPUFFmpeg == "" {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, c.VPUFFmpeg, "-hide_banner", "-protocols").Output()
+		if err != nil {
+			return
+		}
+		for _, ln := range strings.Split(string(out), "\n") {
+			if strings.TrimSpace(ln) == "http" {
+				c.protoOK = true
+				return
+			}
+		}
+	})
+	return c.protoOK
+}
+
 // CacheKey 与 Python 版同口径（v4）：路径排序 + size/mtime + 路数 + 末尾秒数。
+// H.265 输出读写 "v4h|" 前缀，避免与存量 H.264 缓存互相顶掉。
 func (c *Composite) CacheKey(req CompRequest) string {
 	h := sha1.New()
-	_, _ = io.WriteString(h, "v4|")
+	if req.Codec == "hevc" {
+		_, _ = io.WriteString(h, "v4h|")
+	} else {
+		_, _ = io.WriteString(h, "v4|")
+	}
 	paths := append([]string(nil), req.Paths...)
 	sort.Strings(paths)
 	for _, p := range paths {
-		if st, err := os.Stat(p); err == nil {
-			fmt.Fprintf(h, "%s|%d|%d|", p, st.Size(), st.ModTime().Unix())
+		sz, mt, ok := int64(0), int64(0), false
+		if c.Stat != nil {
+			sz, mt, ok = c.Stat(p)
+		} else if st, err := os.Stat(p); err == nil {
+			sz, mt, ok = st.Size(), st.ModTime().Unix(), true
+		}
+		if ok {
+			fmt.Fprintf(h, "%s|%d|%d|", p, sz, mt)
 		} else {
 			fmt.Fprintf(h, "%s|", p)
 		}
@@ -185,9 +234,14 @@ func (c *Composite) Preheat(req CompRequest) bool {
 	if req.Tail <= 0 {
 		return false
 	}
+	// 车机在线时不预热：后台合成会读同一块 USB 盘，直接让路。
+	if c.Busy != nil && c.Busy() {
+		return false
+	}
 	if c.CachedFile(req) != "" {
 		return false
 	}
+	req.Prefetch = true // 标记为后台预热，车机上线立即取消
 	c.ensureJob(req)
 	return true
 }
@@ -213,8 +267,9 @@ func (c *Composite) ensureJob(req CompRequest) *compJob {
 	j := &compJob{
 		key: key, out: out,
 		part:  filepath.Join(c.PartDir, fmt.Sprintf("%s.%d.part", key, time.Now().UnixNano())),
-		paths: req.Paths, qv: req.Quality, tail: req.Tail, offset: req.Offset, done: make(chan struct{}),
-		state: "queued",
+		paths: req.Paths, qv: req.Quality, tail: req.Tail, offset: req.Offset,
+		codec: req.Codec, done: make(chan struct{}),
+		bg: req.Prefetch, state: "queued",
 	}
 	c.jobs[key] = j
 	go c.run(j)
@@ -224,6 +279,9 @@ func (c *Composite) ensureJob(req CompRequest) *compJob {
 func (c *Composite) run(j *compJob) {
 	c.slot <- struct{}{}
 	defer func() { <-c.slot }()
+	// 播放/合成优先：转码任务看到这个标记会在 2 秒内让路，把内存腾出来。
+	memguard.BeginPlayback()
+	defer memguard.EndPlayback()
 	j.mu.Lock()
 	j.state = "running"
 	j.mu.Unlock()
@@ -242,17 +300,57 @@ func (c *Composite) produce(j *compJob) error {
 	if st, err := os.Stat(j.out); err == nil && st.Size() > 1024 {
 		return nil
 	}
+	// 后台预热：车机已经在线就立刻放弃，连 ffprobe 都不要去读 USB。
+	if j.bg && c.Busy != nil && c.Busy() {
+		return fmt.Errorf("车机在线，取消后台预合成")
+	}
+	// 内存闸门：等转码让路、MemAvailable 回到安全线再启动合成，最多等 30 秒。
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		mb := memguard.AvailableMB()
+		if mb <= 0 || mb >= memguard.StartMinMB {
+			break
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("内存不足(%dMB)，已取消本次合成", mb)
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
 	_ = os.MkdirAll(filepath.Dir(j.out), 0o755)
 	_ = os.MkdirAll(filepath.Dir(j.part), 0o755)
 	args, err := c.buildArgs(j)
 	if err != nil {
 		return err
 	}
+	if j.bg && c.Busy != nil && c.Busy() {
+		return fmt.Errorf("车机在线，取消后台预合成")
+	}
 	// 单槽 worker：给主合成一个硬超时，任何卡死（源读不动/ffmpeg 挂住）
 	// 都不能把合成槽永久占住，否则后续所有播放都会"合成未就绪"。
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+	if j.bg && c.Busy != nil {
+		stop := make(chan struct{})
+		defer close(stop)
+		go func() {
+			t := time.NewTicker(2 * time.Second)
+			defer t.Stop()
+			for {
+				select {
+				case <-stop:
+					return
+				case <-t.C:
+					if c.Busy() {
+						log.Printf("composite yield: 车机上线，取消后台预热 %s", j.key)
+						cancel()
+						return
+					}
+				}
+			}
+		}()
+	}
+	busy := c.Busy != nil && c.Busy()
+	cmd := lowPriorityCommand(ctx, args[0], args[1:], busy)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
@@ -284,8 +382,8 @@ func (c *Composite) produce(j *compJob) error {
 	tmp := j.out + ".remux.mp4"
 	rctx, rcancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer rcancel()
-	remux := exec.CommandContext(rctx, c.FFmpeg, "-y", "-hide_banner", "-loglevel", "error",
-		"-i", j.part, "-c", "copy", "-movflags", "+faststart", tmp)
+	remux := lowPriorityCommand(rctx, c.FFmpeg, []string{"-y", "-hide_banner", "-loglevel", "error",
+		"-i", j.part, "-c", "copy", "-movflags", "+faststart", tmp}, busy)
 	if err := remux.Run(); err == nil {
 		if st, e := os.Stat(tmp); e == nil && st.Size() > 1024 {
 			_ = os.Rename(tmp, j.out)
@@ -376,9 +474,22 @@ func (c *Composite) buildArgs(j *compJob) ([]string, error) {
 		fc = append(fc, fmt.Sprintf("%sxstack=inputs=%d:layout=%s:fill=black[vout]", in.String(), len(j.paths), layout))
 	}
 	args = append(args, "-filter_complex", strings.Join(fc, ";"), "-map", "[vout]", "-an")
+	// 编码器由设置的全局 video_codec 决定：H.264 兼容优先（默认），H.265 省空间。
 	if hw {
-		args = append(args, "-c:v", "h264_rkmpp", "-rc_mode", "1", "-b:v", "2400k", "-maxrate", "2400k", "-bufsize", "4800k")
+		enc := "h264_rkmpp"
+		if j.codec == "hevc" {
+			enc = "hevc_rkmpp"
+		}
+		args = append(args, "-c:v", enc, "-rc_mode", "1", "-b:v", "2400k", "-maxrate", "2400k", "-bufsize", "4800k")
+		if enc == "hevc_rkmpp" {
+			// hvc1 才能被 Safari/部分车机识别；hev1 兼容面更窄。
+			args = append(args, "-tag:v", "hvc1")
+		}
 	} else {
+		// 无 VPU 时只能软件编码：当前构建没有 libx265，H.265 选择降级为 H.264 并记录。
+		if j.codec == "hevc" {
+			log.Printf("合成: 当前 ffmpeg 无 libx265，H.265 降级为 H.264")
+		}
 		args = append(args, "-c:v", "libx264", "-preset", "veryfast", "-b:v", "2400k", "-maxrate", "2400k", "-bufsize", "4800k")
 	}
 	args = append(args, "-pix_fmt", "yuv420p", "-g", "24", "-flush_packets", "1")
@@ -411,7 +522,7 @@ func Layout(n, cellW, cellH int) (string, int, int) {
 }
 
 func (c *Composite) probeSize(path string) (int, int) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, c.FFprobe, "-v", "error", "-select_streams", "v:0",
 		"-show_entries", "stream=width,height", "-of", "csv=p=0", path).Output()
@@ -428,7 +539,7 @@ func (c *Composite) probeSize(path string) (int, int) {
 }
 
 func (c *Composite) probeDuration(path string) float64 {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, c.FFprobe, "-v", "error", "-show_entries",
 		"format=duration", "-of", "default=nw=1:nk=1", path).Output()

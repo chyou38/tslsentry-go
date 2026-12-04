@@ -33,6 +33,23 @@ import (
 	"golang.org/x/image/math/fixed"
 )
 
+// runFrameHW 单帧抽帧优先走 rkmpp 硬解（3.2.331），VPU 忙/异常时退回软解。
+// args 为原软解参数；硬解路径自动加 hwaccel 并在 -vf 前插 hwdownload。
+func (s *Server) runFrameHW(args []string) error {
+	if s.Comp != nil && s.Comp.HW() {
+		hw := append([]string{"-hwaccel", "rkmpp", "-hwaccel_output_format", "drm_prime"}, args...)
+		for i := 0; i+1 < len(hw); i++ {
+			if hw[i] == "-vf" {
+				hw[i+1] = "hwdownload,format=nv12," + hw[i+1]
+			}
+		}
+		if err := exec.Command(s.Comp.HWBin(), hw...).Run(); err == nil {
+			return nil
+		}
+	}
+	return exec.Command(s.Cfg.FFmpeg, args...).Run()
+}
+
 type exportJob struct {
 	ID    string
 	State string // running / done / error
@@ -259,9 +276,8 @@ func (s *Server) libThumb(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	cmd := exec.Command(s.Cfg.FFmpeg, "-y", "-ss", "1", "-i", p, "-frames:v", "1",
-		"-vf", "scale=480:-2", "-q:v", "3", tp)
-	if err := cmd.Run(); err != nil {
+	if err := s.runFrameHW([]string{"-y", "-ss", "1", "-i", p, "-frames:v", "1",
+		"-vf", "scale=480:-2", "-q:v", "3", tp}); err != nil {
 		writeJSON(w, 500, map[string]any{"ok": false, "msg": "缩略图生成失败"})
 		return
 	}
@@ -613,9 +629,17 @@ func (s *Server) buildExportHW(bin string, inputs []string, out string, q string
 		fc = append(fc, fmt.Sprintf("%sxstack=inputs=%d:layout=%s:fill=black,fps=12[vout]",
 			labels, len(inputs), layoutFor(len(inputs))))
 	}
-	args = append(args, "-filter_complex", strings.Join(fc, ";"), "-map", "[vout]", "-map", "0:a?",
-		"-c:v", "h264_rkmpp", "-rc_mode", "1", "-b:v", br, "-maxrate", br, "-bufsize", "12M",
-		"-g", "24", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart",
+	args = append(args, "-filter_complex", strings.Join(fc, ";"), "-map", "[vout]", "-map", "0:a?")
+	// 与设置里的全局编码一致：H.264（默认）/ H.265。
+	enc := "h264_rkmpp"
+	if s.videoCodec() == "hevc" {
+		enc = "hevc_rkmpp"
+	}
+	args = append(args, "-c:v", enc, "-rc_mode", "1", "-b:v", br, "-maxrate", br, "-bufsize", "12M")
+	if enc == "hevc_rkmpp" {
+		args = append(args, "-tag:v", "hvc1")
+	}
+	args = append(args, "-g", "24", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart",
 		"-progress", "pipe:1", "-nostats", out)
 	return s.runFFmpegBin(bin, args, job, total)
 }
@@ -681,6 +705,30 @@ func (s *Server) burnWM(src, out, png string, job *exportJob) error {
 		"-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
 		"-c:a", "aac", "-movflags", "+faststart", out}
 	return s.runFFmpeg(args, job, 0)
+}
+
+// transcodeHEVC 把水印烧录后的 H.264 成品原地转成 H.265（硬件编码，音轨直接 copy）。
+// 烧字幕/叠水印那步必须用系统 ffmpeg（带 libass），它没有 rkmpp 编码器，
+// 所以统一在收尾时用设备定制 ffmpeg 做一次硬编转码，保证最终交付物跟随全局编码设置。
+func (s *Server) transcodeHEVC(path string) error {
+	bin, ok := s.exportHW()
+	if !ok {
+		log.Printf("导出: 无硬件编码器，H.265 降级为 H.264")
+		return nil
+	}
+	tmp := path + ".hevc.mp4"
+	args := []string{"-hide_banner", "-loglevel", "error", "-y", "-i", path,
+		"-c:v", "hevc_rkmpp", "-rc_mode", "1", "-b:v", "5M", "-maxrate", "5M", "-bufsize", "10M",
+		"-tag:v", "hvc1", "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", tmp}
+	if err := exec.Command(bin, args...).Run(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if st, err := os.Stat(tmp); err != nil || st.Size() < 1024 {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("H.265 转码没有产出")
+	}
+	return os.Rename(tmp, path)
 }
 
 func (s *Server) probeWH(path string) (int, int) {
@@ -900,6 +948,13 @@ func (s *Server) startExport(cat, name string, cams []string, files []string, wm
 		if err := s.buildExport(inputs, out, q, wm, job, cat, name, concat, dur); err != nil {
 			job.set("error", 0, err.Error(), "")
 			return
+		}
+		// 水印链路中间片是 H.264（系统 ffmpeg 烧字幕），收尾按全局编码转 H.265。
+		if wm && s.videoCodec() == "hevc" {
+			job.setPct(96)
+			if err := s.transcodeHEVC(out); err != nil {
+				log.Printf("导出 H.265 转码失败, 保留 H.264: %v", err)
+			}
 		}
 		si, _ := os.Stat(out)
 		// 进度用的 total 是各输入时长之和; 多机位格阵实际出片取最短一路,
@@ -1765,9 +1820,8 @@ func (s *Server) stitchThumb(w http.ResponseWriter, r *http.Request) {
 	src := filepath.Join(s.Cfg.LibDir, f)
 	out := src + ".thumb.jpg"
 	if _, err := os.Stat(out); err != nil {
-		cmd := exec.Command(s.Cfg.FFmpeg, "-y", "-hide_banner", "-loglevel", "error", "-ss", "1", "-i", src,
-			"-frames:v", "1", "-vf", "scale=480:-2", out)
-		if err := cmd.Run(); err != nil {
+		if err := s.runFrameHW([]string{"-y", "-hide_banner", "-loglevel", "error", "-ss", "1", "-i", src,
+			"-frames:v", "1", "-vf", "scale=480:-2", out}); err != nil {
 			http.Error(w, "no thumb", 404)
 			return
 		}

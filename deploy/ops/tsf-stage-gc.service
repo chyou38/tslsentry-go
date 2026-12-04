@@ -1,0 +1,15 @@
+[Unit]
+Description=TSL哨兵云 台阶缓存清理（超期+容量上限）
+After=local-fs.target
+
+[Service]
+Type=oneshot
+Environment=TSF_STAGE=/mnt/tsf-storage/cache/stage
+Environment=TSF_STAGE_MAX_BYTES=2147483648
+Environment=TSF_STAGE_TTL_MIN=120
+Environment=TSF_STAGE_GRACE_MIN=10
+ExecStart=/usr/local/bin/tsf-stage-gc.sh
+Nice=19
+IOSchedulingClass=idle
+IOSchedulingPriority=7
+MemoryMax=64M

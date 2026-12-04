@@ -132,7 +132,7 @@ func (s *Server) eventThumbKey(ev clips.Event) string {
 			}
 		}
 	}
-	src, err := s.materialize(vid.URL)
+	src, err := s.mediaInput(vid.URL)
 	if err != nil {
 		return ""
 	}
