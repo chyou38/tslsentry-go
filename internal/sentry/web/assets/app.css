@@ -25,7 +25,7 @@ header h1 .ic { width:22px; height:22px; margin-right:6px; color:var(--accent); 
 /* 标题栏图标: 圆形头像, 尺寸固定不随字号走 (换图后不用改样式) */
 header h1 .blogo { width:34px; height:34px; border-radius:50%; flex:0 0 auto; object-fit:cover;
   background:var(--panel2); box-shadow:0 0 0 1px var(--line); }
-#theme .ic, #gear .ic, #cp .ic { width:19px; height:19px; }
+#theme .ic, #gear .ic { width:19px; height:19px; }
 .panel h2 .ic { width:16px; height:16px; margin-right:7px; color:var(--accent); }
 .stab .ic { width:14px; height:14px; margin-right:5px; }
 .fm-bar button .ic, .mini .ic { width:13px; height:13px; margin-right:4px; }
@@ -139,9 +139,9 @@ html[data-theme="light"] .tab.active { background:#17191c; color:#fff; }
   #topstat .ts-cpu, #topstat .ts-tx { display:none; }
   #topstat[style*="display: none"] + #libbtn { margin-left:auto; }
   #libbtn { order:4; margin-left:0; }
-  #theme { order:5; margin-left:0; } #gear { order:6; margin-left:0; } #cp { order:7; margin-left:0; } #out { order:8; margin-left:0; }
-  #libbtn, #theme, #gear, #cp { width:31px; height:29px; border-radius:9px; }
-  #libbtn .ic, #theme .ic, #gear .ic, #cp .ic { width:17px; height:17px; }
+  #theme { order:5; margin-left:0; } #gear { order:6; margin-left:0; } #out { order:7; margin-left:0; }
+  #libbtn, #theme, #gear { width:31px; height:29px; border-radius:9px; }
+  #libbtn .ic, #theme .ic, #gear .ic { width:17px; height:17px; }
   /* 页签: 「分段控件」—— 灰槽里浮起一块选中的;
      每行最多 3 个, 5 个页签排成 3+2 两行, 保证每个标题都完整显示不被截断;
      计数收成右侧小徽章, 「实时浏览」没有计数也不会跟旁边几个对不齐 */
@@ -182,8 +182,6 @@ html[data-theme="light"] .tab.active { background:#17191c; color:#fff; }
   .qbtn { padding:8px 10px; font-size:12.5px; }
 }
 #gear { background:var(--panel2); border:none; color:var(--muted); font-size:18px; cursor:pointer; border-radius:10px; width:36px; height:32px; }
-#cp { background:var(--panel2); border:none; color:var(--muted); cursor:pointer; border-radius:10px; width:36px; height:32px; }
-#cp:hover { color:var(--text); }
 #gear:hover { color:var(--text); }
 #out { background:var(--panel2); border:none; color:var(--muted); font-size:15px; cursor:pointer; border-radius:10px; width:36px; height:32px; }
 #out:hover { color:var(--text); }

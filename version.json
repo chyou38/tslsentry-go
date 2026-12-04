@@ -5,9 +5,10 @@
   "version": "3.2.351",
   "date": "2026-12-04",
   "binary_url": "https://raw.githubusercontent.com/chyou38/tslsentry-go/beta/bin/tslsentryd-arm64",
-  "sha256": "1b109db10fcb172ff7dab6587a2b0fbc1406aaa71ad56b09990cd827db2ff35d",
+  "sha256": "92ca2a52f7bae80da587483139a7261a001f220608cac6e199eafb4ac2411163",
   "size": 9437346,
   "notes": [
+    "CarPlay(DashPlay) 入口改到「个性化」面板内: 页签网格「设置」右侧新增 CarPlay 按钮, 点开内嵌盒子 18080 设置页; 顶栏不再放独立图标",
     "CarPlay 入口位置修正: 移到「设置(个性化)」齿轮右侧, 不再挨着主题按钮",
     "顶栏新增 CarPlay(DashPlay) 入口: 个性化齿轮旁边加车辆图标按钮, 点开内嵌盒子 18080 设置页(可新窗口打开), 手机端全屏显示",
     "内存闸门: 合成/转码启动前要求 MemAvailable≥600MB, 运行中低于300MB立即退出让路; 合成开始即标记播放优先, 转码2秒内让路, 防止2GB盒子OOM重启连带OTG掉线",
