@@ -88,6 +88,17 @@ fi
 
 [ "$c" -lt 2 ] && exit 0
 
+# 盘在、只是没挂上：先直接按 fstab 挂载，成功就恢复服务，不摘 LUN、不复位 HUB，
+# 避免为了一个挂载点问题打断车机正在进行的写入。
+if [ -n "$dp" ] && ! mountpoint -q "$MNT"; then
+    if mount "$MNT" 2>>"$LOG"; then
+        log "数据盘在但未挂载，已直接挂载恢复（$dp）"
+        ensure_services
+        exit 0
+    fi
+    log "直接挂载失败，进入完整自愈流程"
+fi
+
 # 两次异常确认，10 分钟内只修一次，避免反复复位
 now=$(date +%s)
 last=$(cat "$LAST" 2>/dev/null || echo 0)

@@ -2,17 +2,17 @@
   "app": "TSL哨兵云",
   "component": "tesla-sentry-go",
   "channel": "beta",
-  "version": "3.2.363",
+  "version": "3.2.364",
   "date": "2026-12-04",
   "binary_url": "https://raw.githubusercontent.com/chyou38/tslsentry-go/beta/bin/tslsentryd-arm64",
-  "sha256": "daceb4d029c8bcb7ebbdd69856dc2d26b62c659af3fb2a325bb863d60c81760d",
+  "sha256": "a6c9c3727e4dcf5a0bee9cb2575002b6fbf53218c35a853e5afbd16c2bbb7a5e",
   "size": 9502882,
   "notes": [
     "彻底移除快照功能与依赖它的旧 teslabox 快照/媒体后端；不再创建、复制或挂载只读快照，媒体直接从车机裸 exFAT 镜像读取。",
     "XFS 数据盘和现有虚拟盘镜像保留，不迁移 ext4；物理盘仍为 MBR 单分区 XFS(reflink=1)，虚拟 U 盘仍为 0 偏移裸 exFAT。",
     "存储初始化不再创建 snapshots 目录，只保留 images/index/state 与 cache/exports 等运行目录；初始化写 fstab 时同步 noatime/nosuid/nodev 和 10 秒设备超时。",
     "数据盘页面按实际 XFS 挂载状态显示；未挂载时不再误报“已挂载”，也不拿系统盘容量冒充数据盘容量。",
-    "USB guard 改为按 TSLDATA 卷标定位数据盘，重启后盘名变成 sdb 也能自愈；健康状态会补拉起未运行的 Gadget 单元，已运行时绝不重启以免打断车机写盘。",
-    "修正 Gadget 脚本默认镜像路径为 images/teslacam.img；维护定时器增加数据盘挂载依赖，盘不在时不做清理/TRIM。"
+    "USB guard 改为按 TSLDATA 卷标定位数据盘，重启后盘名变成 sdb 也能自愈；盘在但未挂载时先直接按 fstab 挂载，不摘 LUN、不复位 HUB，避免打断车机写入。",
+    "健康状态会补拉起未运行的 Gadget 单元，已运行时绝不重启；修正 Gadget 脚本默认镜像路径；维护定时器增加数据盘挂载依赖，盘不在时不做清理/TRIM。"
   ]
 }
