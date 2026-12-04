@@ -159,6 +159,12 @@ func (s *Server) carplayCertStatus(r *http.Request) map[string]any {
 	tokenSet := cfg.Token != "" || kv["duckdns_token"] != ""
 	native := readCpOwnStatus()
 	issued, issuer, expires, active := cpCertInfo()
+	if native.Record == "failed" && issued && active {
+		// The certificate is already serving; a stale DuckDNS record report must not
+		// make the panel look broken. The A record is separately visible as record_address.
+		native.Record = ""
+		native.Warning = ""
+	}
 	port := kv["viewer_port"]
 	if port == "" {
 		port = "18443"
