@@ -65,7 +65,7 @@
 </defs></svg>
 <header><h1><img class="blogo" id="blogo" src="/api/brand/logo" alt=""><span id="bname">TSL哨兵云</span></h1>
 <span id="live" title="实时缓存" style="display:inline-flex;align-items:center;font-size:12px;color:var(--muted);background:var(--panel2);border:1px solid var(--line);border-radius:14px;padding:4px 7px;white-space:nowrap"><span id="livedot" style="width:7px;height:7px;border-radius:50%;background:#5f6b76"></span></span><span id="topstat" title="系统状态与网速 (设置→存储与系统状态 可开关)" style="display:none;align-items:center;gap:6px;font-size:11px;color:var(--muted);background:var(--panel2);border:1px solid var(--line);border-radius:14px;padding:4px 10px;white-space:nowrap"></span>
-<nav class="tabs" id="tabs"></nav><button id="libbtn" title="我的作品" onclick="openLib()"><svg class="ic"><use href="#i-folder"/></svg></button><button id="theme" title="主题: 自动/浅色/深色" onclick="cycleTheme()"><svg class="ic"><use href="#i-theme"/></svg></button><button id="gear" title="设置"><svg class="ic"><use href="#i-gear"/></svg></button></header>
+<nav class="tabs" id="tabs"></nav><button id="libbtn" title="我的作品" onclick="openLib()"><svg class="ic"><use href="#i-folder"/></svg></button><button id="theme" title="主题: 自动/浅色/深色" onclick="cycleTheme()"><svg class="ic"><use href="#i-theme"/></svg></button><button id="cp" title="CarPlay 设置 (DashPlay)" onclick="openCarPlay()"><svg class="ic"><use href="#i-car"/></svg></button><button id="gear" title="设置"><svg class="ic"><use href="#i-gear"/></svg></button></header>
 <!-- 存储与系统状态卡已移入 个性化→设置→更新上方 (常驻展开) -->
 <div class="ovplay" id="ovplay">
   <div class="ovtop">
@@ -835,5 +835,15 @@
   </div>
 </div>
 
+
+<!-- CarPlay(DashPlay) 设置: 顶栏入口 → 内嵌 18080 页面, 可另开窗口 -->
+<div id="cpwrap" onclick="if(event.target===this)closeCarPlay()">
+  <div class="cpbox">
+    <div class="cphd"><svg class="ic" style="color:var(--accent)"><use href="#i-car"/></svg><b>CarPlay 设置</b>
+      <a id="cpop" target="_blank" rel="noopener">新窗口打开</a>
+      <button onclick="closeCarPlay()" aria-label="关闭">✕</button></div>
+    <iframe id="cpframe" src="about:blank" title="DashPlay 设置页"></iframe>
+  </div>
+</div>
 
 <script src="/s.js?v=__APP_VER__"></script></body></html>

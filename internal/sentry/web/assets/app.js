@@ -7641,3 +7641,15 @@ refreshBrand();
 load();
 // 字体状态预热: 这时还没开播放器, 连接池是空的, 一定能拿到
 loadFontInfo().then(paintFont);
+
+/* ---------- CarPlay(DashPlay) 设置入口: 盒子 18080 独立页面 (内嵌 + 新窗口兜底) ---------- */
+function cpURL() { return 'http://' + (location.hostname || 'dashplay.lan') + ':18080/'; }
+function openCarPlay() {
+  var w = q('cpwrap'), f = q('cpframe'), a = q('cpop');
+  var u = cpURL();
+  a.href = u;
+  if (f.dataset.u !== u) { f.src = u; f.dataset.u = u; }
+  w.style.display = 'flex';
+}
+function closeCarPlay() { var w = q('cpwrap'); if (w) w.style.display = 'none'; }
+document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeCarPlay(); });
