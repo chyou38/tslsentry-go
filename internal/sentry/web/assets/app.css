@@ -1154,11 +1154,8 @@ html[data-style="pixel"] .stylepick .sw i { border:1px solid var(--line); }
 }
 
 /* ---------- CarPlay(DashPlay) 设置: 顶栏入口 + 内嵌 18080 页面 ---------- */
-#cpwrap { position:fixed; inset:0; background:#000000a8; z-index:90; display:none; align-items:center; justify-content:center; padding:14px; }
-#cpwrap .cpbox { background:var(--panel); border-radius:14px; width:min(560px,100%); height:min(88vh,880px); max-height:100%; display:flex; flex-direction:column; overflow:hidden; box-shadow:var(--shadow); }
 .cphd { display:flex; align-items:center; gap:9px; padding:10px 13px; border-bottom:1px solid var(--line); font-size:13px; flex:0 0 auto; }
 .cphd b { flex:1; font-size:13.5px; font-weight:600; }
 .cphd a { color:var(--accent); text-decoration:none; font-size:12px; white-space:nowrap; }
 .cphd button { background:none; border:0; color:var(--muted); font-size:17px; line-height:1; cursor:pointer; padding:2px 4px; }
 #cpframe { border:0; width:100%; flex:1; min-height:0; background:#fff; }
-@media (max-width:520px) { #cpwrap { padding:0; } #cpwrap .cpbox { width:100%; height:100%; max-height:100%; border-radius:0; } }

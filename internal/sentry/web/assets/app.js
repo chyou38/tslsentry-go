@@ -5500,7 +5500,7 @@ let storageTimer = null;
 function stab(which) {
   /* 一个页签可以带多块内容: 车辆个性化=锁车语音+涂装, 设置=风扇+杂项 */
   const GROUPS = { car: ['audio', 'wraps'], settings: ['opt', 'debug', 'skin', 'lang', 'update'], doctor: ['doctor'] };
-  const ALL = ['net', 'files', 'audio', 'wraps', 'notify', 'app', 'auth', 'doctor', 'lang', 'skin', 'brand', 'opt', 'debug', 'update'];
+  const ALL = ['net', 'files', 'audio', 'wraps', 'notify', 'app', 'auth', 'doctor', 'lang', 'skin', 'brand', 'opt', 'debug', 'update', 'carplay'];
   const show = GROUPS[which] || [which];
   ALL.forEach(k => {
     const t = document.getElementById('tab-' + k);
@@ -5533,6 +5533,7 @@ function stab(which) {
   if (which === 'car') { refreshWraps(); refreshCarUsb(); }
   if (which === 'skin') applyStyle(savedStyle());
   if (which === 'debug') dbgLoad();
+  if (which === 'carplay') cpLoad();
   if (which === 'update') { otaCheck(false); autoLoad(); }
 }
 
@@ -7642,15 +7643,68 @@ load();
 // 字体状态预热: 这时还没开播放器, 连接池是空的, 一定能拿到
 loadFontInfo().then(paintFont);
 
-/* ---------- CarPlay(DashPlay) 设置入口: 盒子 18080 独立页面 (内嵌 + 新窗口兜底) ---------- */
+/* ---------- CarPlay(DashPlay): 设置直接内置在个性化面板, 仅保留原生页链接 ---------- */
 function cpURL() { return 'http://' + (location.hostname || 'dashplay.lan') + ':18081/'; }
-function openCarPlay() {
-  try { closePanel(); } catch (e) {}
-  var w = q('cpwrap'), f = q('cpframe'), a = q('cpop');
-  var u = cpURL();
-  a.href = u;
-  if (f.dataset.u !== u) { f.src = u; f.dataset.u = u; }
-  w.style.display = 'flex';
+function cpQ(id) { return document.getElementById(id); }
+
+/* ---------- CarPlay 设置: 直接读写盒子 /etc/config/dashplay, 不走原生页面 ---------- */
+function cpSetB(id, text, color) {
+  var b = cpQ(id); if (!b) return;
+  b.textContent = text;
+  if (color) b.style.color = color; else b.style.color = '';
 }
-function closeCarPlay() { var w = q('cpwrap'); if (w) w.style.display = 'none'; }
-document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeCarPlay(); });
+function cpOpenNative() {
+  var u = cpURL();
+  try { window.open(u, '_blank', 'noopener'); } catch (e) { location.href = u; }
+}
+function cpLoad() {
+  fetch('/api/carplay', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (d) {
+    if (!d || !d.ok) return;
+    cpSetB('cp-active', d.running ? '运行中' : (d.active === 'failed' ? '启动失败' : '已停止'), d.running ? '#34c759' : '#e8443f');
+    cpSetB('cp-cert', d.cert ? '已安装' : '缺少（CarPlay 无法启动）', d.cert ? '#34c759' : '#e8443f');
+    cpSetB('cp-ssid', d.ssid ? (d.ssid + (d.channel ? '（信道 ' + d.channel + '）' : '')) : '—');
+    cpSetB('cp-ssid2', d.ssid || '—');
+    cpSetB('cp-ip', d.ip || '—');
+    cpSetB('cp-name', d.name || 'dashplay.lan');
+    cpSetB('cp-vport', d.viewer_port || '18443');
+    var vr = cpQ('cp-viewer-row');
+    if (vr) vr.style.display = d.ip ? 'flex' : 'none';
+    var va = cpQ('cp-viewer');
+    if (va && d.ip) va.href = 'https://' + d.ip + ':' + (d.viewer_port || '18443') + '/';
+    var wr = cpQ('cp-warn');
+    if (wr) { wr.textContent = d.warning || ''; wr.style.display = d.warning ? 'block' : 'none'; }
+    var en = cpQ('cp-enabled'); if (en) en.checked = !!d.running;
+    var te = cpQ('cp-tesla'); if (te) te.checked = !!d.tesla_mode;
+    var sh = cpQ('cp-shared'); if (sh) sh.checked = !!d.shared_lan;
+    var shr = cpQ('cp-shared-row'); if (shr) shr.style.display = d.tesla_mode ? 'none' : '';
+    var shh = cpQ('cp-shared-hint'); if (shh) shh.style.display = d.tesla_mode ? 'none' : '';
+    var au = cpQ('cp-audio'); if (au && d.audio_route) au.value = d.audio_route;
+    var idle = cpQ('cp-idle'); if (idle && d.idle_release !== undefined) idle.value = String(d.idle_release);
+    var up = cpQ('cp-upd'); if (up) up.checked = !!d.update_check;
+    var ni = cpQ('cp-name-in'); if (ni && document.activeElement !== ni && !ni.value) ni.value = d.name || '';
+    var vi = cpQ('cp-vport-in'); if (vi && document.activeElement !== vi && !vi.value) vi.value = d.viewer_port || '';
+    var ph = cpQ('cp-psk-hint');
+    if (ph) ph.textContent = d.psk_set ? '密码已保存；要改直接输入新密码覆盖。' : '还没保存 WiFi 密码，手机无法自动入网。';
+  }).catch(function () {});
+}
+function cpSave(patch) {
+  fetch('/api/carplay', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch || {}) })
+    .then(function (r) { return r.json(); }).then(function (d) {
+      if (d && d.ok) { if (d.msg) toast(d.msg); cpLoad(); }
+      else toast((d && d.msg) || '保存失败');
+    }).catch(function () { toast('保存失败'); });
+}
+function cpPower(on) { cpSave({ action: on ? 'power_on' : 'power_off' }); }
+function cpSavePsk() {
+  var p = cpQ('cp-psk');
+  if (!p || !p.value.trim()) { toast('先输入 WiFi 密码'); return; }
+  cpSave({ wifi_psk: p.value.trim() });
+  p.value = '';
+}
+function cpSaveAddr() {
+  var n = cpQ('cp-name-in'), v = cpQ('cp-vport-in'), b = {};
+  if (n && n.value.trim()) b.name = n.value.trim();
+  if (v && v.value.trim()) b.viewer_port = +v.value.trim();
+  if (!Object.keys(b).length) { toast('没有修改'); return; }
+  cpSave(b);
+}

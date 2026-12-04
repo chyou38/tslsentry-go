@@ -47,7 +47,7 @@ import (
 var assets embed.FS
 
 // Version 由 -ldflags 注入；开发构建显示 dev。
-var Version = "3.2.352"
+var Version = "3.2.353"
 
 // captiveProbe 是手机/电脑连上盒子热点后，系统用来判断"这个 WiFi 要不要登录"的探测路径。
 // iOS 的 CNA、Android 的 generate_204、Windows 的 connecttest 都会打这些地址；
@@ -229,6 +229,8 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 		s.compositeStream(w, r)
 	case path == "/api/settings":
 		s.settingsAPI(w, r)
+	case path == "/api/carplay":
+		s.carplayAPI(w, r)
 	case path == "/api/logs/tail" || path == "/api/logs/stream" || path == "/api/logs/ship" || path == "/api/logs/test":
 		s.logsAPI(w, r)
 	case path == "/api/drive_lock":
