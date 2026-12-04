@@ -365,14 +365,20 @@ func verifyReserve(fs layout, bitmap []byte, entry reserveEntry) (Status, error)
 }
 
 func readLayout(reader io.ReaderAt, imageSize uint64) (layout, error) {
-	mbr := make([]byte, sectorSize)
-	if err := readExactAt(reader, mbr, 0); err != nil {
-		return layout{}, fmt.Errorf("读取 TeslaCam 镜像 MBR: %w", err)
+	first := make([]byte, sectorSize)
+	if err := readExactAt(reader, first, 0); err != nil {
+		return layout{}, fmt.Errorf("读取 TeslaCam 镜像首扇区: %w", err)
 	}
-	if mbr[510] != 0x55 || mbr[511] != 0xaa {
-		return layout{}, errors.New("TeslaCam 镜像 MBR 签名无效")
+
+	// SentryPod 式镜像直接在 0 偏移放 exFAT 启动扇区，没有 MBR/分区表。
+	if string(first[3:11]) == "EXFAT   " && first[510] == 0x55 && first[511] == 0xaa {
+		return parseBootLayout(first, 0, imageSize)
 	}
-	entry := mbr[partitionTableOffset : partitionTableOffset+partitionEntrySize]
+
+	if first[510] != 0x55 || first[511] != 0xaa {
+		return layout{}, errors.New("TeslaCam 镜像既不是裸 exFAT，也没有有效 MBR 签名")
+	}
+	entry := first[partitionTableOffset : partitionTableOffset+partitionEntrySize]
 	startLBA := binary.LittleEndian.Uint32(entry[8:12])
 	sectorCount := binary.LittleEndian.Uint32(entry[12:16])
 	if startLBA == 0 || sectorCount == 0 {
@@ -390,6 +396,10 @@ func readLayout(reader io.ReaderAt, imageSize uint64) (layout, error) {
 	if string(boot[3:11]) != "EXFAT   " || boot[510] != 0x55 || boot[511] != 0xaa {
 		return layout{}, errors.New("TeslaCam 第一分区不是有效 exFAT")
 	}
+	return parseBootLayout(boot, partitionOffset, partitionBytes)
+}
+
+func parseBootLayout(boot []byte, partitionOffset, partitionBytes uint64) (layout, error) {
 	sectorShift, clusterShift := boot[108], boot[109]
 	if sectorShift < 9 || sectorShift > 12 || clusterShift > 25-sectorShift {
 		return layout{}, errors.New("exFAT 扇区或簇大小超出规范")

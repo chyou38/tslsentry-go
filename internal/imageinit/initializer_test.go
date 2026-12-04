@@ -52,7 +52,7 @@ func validEnvironment() Environment {
 	}
 }
 
-func TestRunDryRunDoesNotExecute(t *testing.T) {
+func TestRunDryRunPlansRawExFATVolume(t *testing.T) {
 	runner := &fakeRunner{}
 	result, err := New(fakeInspector{environment: validEnvironment()}, runner).Run(t.Context(), validOptions())
 	if err != nil {
@@ -68,99 +68,45 @@ func TestRunDryRunDoesNotExecute(t *testing.T) {
 	if !reflect.DeepEqual(result.Commands[0], want) {
 		t.Fatalf("first command = %#v, want %#v", result.Commands[0], want)
 	}
-	logicalSize := Command{Name: "truncate", Args: []string{"--size", "96000000000", "--", "/var/lib/teslabox/images/teslacam.img"}}
-	if !reflect.DeepEqual(result.Commands[1], logicalSize) {
-		t.Fatalf("second command = %#v, want %#v", result.Commands[1], logicalSize)
+	if got := result.Commands[3]; got.Name != "losetup" || !slices.Contains(got.Args, "--find") || slices.Contains(got.Args, "--partscan") {
+		t.Fatalf("raw volume losetup = %#v, must not request partition scan", got)
 	}
-	cowHint := Command{Name: "/usr/sbin/xfs_io", Args: []string{"-c", "cowextsize 1m", "/var/lib/teslabox/images/teslacam.img"}}
-	if !reflect.DeepEqual(result.Commands[2], cowHint) {
-		t.Fatalf("third command = %#v, want %#v", result.Commands[2], cowHint)
+	if got := result.Commands[4]; got.Name != "mkfs.exfat" || !slices.Contains(got.Args, "<loop-device>") {
+		t.Fatalf("mkfs command = %#v", got)
 	}
-	partition := Command{
-		Name: "parted",
-		Args: []string{"--script", "--align", "optimal", "/var/lib/teslabox/images/teslacam.img", "mkpart", "primary", "ntfs", "1MiB", "100%"},
-	}
-	if !reflect.DeepEqual(result.Commands[4], partition) {
-		t.Fatalf("partition command = %#v, want %#v", result.Commands[4], partition)
-	}
-}
-
-func TestRunDryRunPlansMusicPartition(t *testing.T) {
-	options := validOptions()
-	options.SizeBytes = 475_000_000_000
-	options.MusicEnabled = true
-	options.TeslaCamPercent = 80
-	options.MusicLabel = "MUSIC"
-	runner := &fakeRunner{}
-	environment := validEnvironment()
-	environment.TotalBytes = 500_000_000_000
-	environment.FreeBytes = 500_000_000_000
-
-	result, err := New(fakeInspector{environment: environment}, runner).Run(t.Context(), options)
-	if err != nil {
-		t.Fatalf("Run() error = %v", err)
-	}
-	if len(runner.commands) != 0 {
-		t.Fatalf("dry-run executed %d commands", len(runner.commands))
-	}
-	if result.Layout.TeslaCamBytes <= result.Layout.MusicBytes || result.Layout.MusicBytes < minimumMusicPartition {
+	if result.Layout.TeslaCamBytes != 96_000_000_000 || result.Layout.MusicBytes != 0 {
 		t.Fatalf("layout = %#v", result.Layout)
 	}
-	names := make([]string, 0, len(result.Commands))
-	for _, command := range result.Commands {
-		names = append(names, command.Name)
+}
+
+func TestBuildPlanIncludesTeslaCamDirectories(t *testing.T) {
+	commands := buildPlan("/var/lib/teslabox/images/teslacam.img", validOptions(), Layout{TeslaCamBytes: 96_000_000_000})
+	joined := ""
+	for _, command := range commands {
+		joined += command.Name + " " + strings.Join(command.Args, " ") + "\n"
 	}
-	if !slices.Contains(names, "mkfs.exfat") || !slices.Contains(names, "mkfs.vfat") {
-		t.Fatalf("commands = %#v", result.Commands)
-	}
-	if got := result.Commands[5]; got.Name != "parted" || !slices.Contains(got.Args, "fat32") || !slices.Contains(got.Args, "452995MiB") {
-		t.Fatalf("music partition command = %#v", got)
+	for _, directory := range []string{"TeslaCam", "TeslaCam/RecentClips", "TeslaCam/SavedClips", "TeslaCam/SentryClips", "TeslaCam/EncryptedClips"} {
+		if !strings.Contains(joined, directory) {
+			t.Fatalf("buildPlan() missing %s: %s", directory, joined)
+		}
 	}
 }
 
-func TestRunSeparatesAdvertisedAndWritableCapacity(t *testing.T) {
+func TestRunRejectsMusicPartition(t *testing.T) {
 	options := validOptions()
-	options.SizeBytes = 123_924_905_984
-	options.WritableBytes = 103_000_000_000
-	environment := validEnvironment()
-	result, err := New(fakeInspector{environment: environment}, &fakeRunner{}).Run(t.Context(), options)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := result.Commands[0]; got.Name != "fallocate" || !slices.Contains(got.Args, "103000000000") {
-		t.Fatalf("preallocation command = %#v", got)
-	}
-	if got := result.Commands[1]; got.Name != "truncate" || !slices.Contains(got.Args, "123924905984") {
-		t.Fatalf("advertised size command = %#v", got)
-	}
-	partition := result.Commands[4]
-	if !slices.Contains(partition.Args, "100%") {
-		t.Fatalf("partition command = %#v", partition)
-	}
-	if result.Layout.TeslaCamBytes <= options.WritableBytes {
-		t.Fatalf("TeslaCam volume bytes = %d, want full visible volume larger than writable boundary", result.Layout.TeslaCamBytes)
+	options.MusicEnabled = true
+	_, err := New(fakeInspector{environment: validEnvironment()}, &fakeRunner{}).Run(t.Context(), options)
+	if err == nil || !strings.Contains(err.Error(), "不支持音乐分区") {
+		t.Fatalf("Run() error = %v, want music rejection", err)
 	}
 }
 
-func TestCapacityReserveOnlyAppliesToSingleTeslaCamPartition(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name     string
-		options  Options
-		expected bool
-	}{
-		{name: "single partition with reserve", options: Options{SizeBytes: 128, WritableBytes: 96}, expected: true},
-		{name: "same capacities", options: Options{SizeBytes: 96, WritableBytes: 96}, expected: false},
-		{name: "legacy implicit capacity", options: Options{SizeBytes: 96}, expected: false},
-		{name: "music layout", options: Options{SizeBytes: 128, WritableBytes: 96, MusicEnabled: true}, expected: false},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			t.Parallel()
-			if got := shouldInstallCapacityReserve(test.options); got != test.expected {
-				t.Fatalf("shouldInstallCapacityReserve() = %t, want %t", got, test.expected)
-			}
-		})
+func TestRunRejectsMismatchedWritableCapacity(t *testing.T) {
+	options := validOptions()
+	options.WritableBytes = 80_000_000_000
+	_, err := New(fakeInspector{environment: validEnvironment()}, &fakeRunner{}).Run(t.Context(), options)
+	if err == nil || !strings.Contains(err.Error(), "必须等于 size-bytes") {
+		t.Fatalf("Run() error = %v, want capacity equality error", err)
 	}
 }
 
@@ -213,47 +159,20 @@ func TestRunRejectsFreeSpaceThatCannotFullyAllocateImage(t *testing.T) {
 	}
 }
 
-func TestRunRejectsMissingMusicFormatterBeforeCreatingImage(t *testing.T) {
-	options := validOptions()
-	options.Execute = true
-	options.MusicEnabled = true
-	options.TeslaCamPercent = 80
-	options.MusicLabel = "MUSIC"
-	runner := &fakeRunner{}
-	initializer := New(fakeInspector{environment: validEnvironment()}, runner)
-	initializer.lookPath = func(name string) (string, error) {
-		if strings.HasSuffix(name, "mkfs.vfat") {
-			return "", errors.New("not found")
-		}
-		return name, nil
-	}
-	_, err := initializer.Run(t.Context(), options)
-	if err == nil || !strings.Contains(err.Error(), "dosfstools") {
-		t.Fatalf("Run() error = %v, want dosfstools guidance", err)
-	}
-	if len(runner.commands) != 0 {
-		t.Fatalf("missing formatter must fail before disk commands: %#v", runner.commands)
-	}
-}
-
 func TestPlanLayout(t *testing.T) {
 	t.Parallel()
-	layout, err := PlanLayout(475_000_000_000, true, 80)
+	layout, err := PlanLayout(96_000_000_000, false, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if layout.TeslaCamBytes%bytesPerMiB != 0 || layout.MusicBytes%bytesPerMiB != 0 {
-		t.Fatalf("layout is not MiB aligned: %#v", layout)
+	if layout.TeslaCamBytes != 96_000_000_000 || layout.MusicBytes != 0 {
+		t.Fatalf("layout = %#v", layout)
 	}
-	usable := int64(475_000_000_000/bytesPerMiB-1) * bytesPerMiB
-	if layout.TeslaCamBytes+layout.MusicBytes != usable {
-		t.Fatalf("layout total = %d, want %d", layout.TeslaCamBytes+layout.MusicBytes, usable)
+	if _, err := PlanLayout(40_000_000_000, true, 80); err == nil {
+		t.Fatal("PlanLayout() error = nil, want music rejection")
 	}
-	if _, err := PlanLayout(40_000_000_000, true, 10); err == nil {
-		t.Fatal("PlanLayout() error = nil, want TeslaCam minimum error")
-	}
-	if _, err := PlanLayout(475_000_000_000, true, 96); err == nil {
-		t.Fatal("PlanLayout() error = nil, want percentage error")
+	if _, err := PlanLayout(31_000_000_000, false, 0); err == nil {
+		t.Fatal("PlanLayout() error = nil, want minimum size error")
 	}
 }
 

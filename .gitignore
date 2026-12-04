@@ -3,6 +3,8 @@
 *.mp4
 *.log
 tslsentryd-storage-init
+!cmd/tslsentryd-storage-init/
+!cmd/tslsentryd-storage-init/**
 tslsentryd
 *.bak
 .sessions/

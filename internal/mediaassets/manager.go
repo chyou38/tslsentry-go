@@ -1358,7 +1358,7 @@ func (m *Manager) writeAsset(mounts map[int]string, asset Asset) error {
 	root := mounts[partition]
 	if root == "" {
 		if asset.Category == CategoryMusic {
-			return errors.New("当前虚拟盘没有 MUSIC FAT32 分区，请在设置中心重新初始化并启用音乐分区")
+			return errors.New("当前虚拟盘是 SentryPod 单卷裸 exFAT 布局，没有单独的 MUSIC 分区")
 		}
 		return errors.New("媒体主分区未挂载")
 	}

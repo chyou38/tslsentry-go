@@ -7248,30 +7248,15 @@ async function refreshRebuild() {
 function rebuildCalc() {
   const out = document.getElementById('rb-calc');
   const sizeEl = document.getElementById('rb-size');
-  const musicEl = document.getElementById('rb-music');
-  const percentEl = document.getElementById('rb-percent');
   const btn = document.getElementById('rb-btn');
-  if (!out || !sizeEl || !musicEl || !percentEl) return;
+  if (!out || !sizeEl) return;
   const totalG = rebuildData && rebuildData.current ? (rebuildData.current.size_bytes || 0) / 1073741824 : 0;
   const maxG = rebuildData && rebuildData.limits ? Math.floor((rebuildData.limits.max_image_bytes || 0) / 1073741824) : 0;
   const v = Math.floor(+sizeEl.value || 0);
-  const music = musicEl.checked;
-  const pct = Math.min(95, Math.max(10, Math.floor(+percentEl.value || 80)));
-  percentEl.disabled = !music;
-  let ok = v >= 32 && v <= maxG && totalG > 0;
-  let text = '虚拟盘: <b>' + v + 'G</b>';
-  if (music) {
-    const p1 = Math.floor(v * pct / 100);
-    const p2 = v - p1;
-    text += ' · TeslaCam: <b>' + p1 + 'G</b> · 音乐: <b>' + p2 + 'G</b>';
-    ok = ok && p1 >= 32 && p2 >= 1;
-  } else {
-    const usable = Math.floor(v * 0.95);
-    text += ' · 单 TeslaCam 分区 · 可用 ≈<b>' + usable + 'G</b>（卷尾保留 5%）';
-    ok = ok && usable >= 32;
-  }
-  text += '<br>数据盘剩余: <b>' + (totalG - v).toFixed(1) + 'G</b>';
-  if (!ok) text += '<br><span style="color:var(--amber)">请检查容量：单分区至少 34G（卷尾留 5% 后 ≥32G），不能超过 ' + maxG + 'G；音乐分区时 TeslaCam ≥32G、音乐 ≥1G</span>';
+  const ok = v >= 32 && v <= maxG && totalG > 0;
+  let text = '裸 exFAT 虚拟盘: <b>' + v + 'G</b> · 无 MBR/分区表 · 预置 TeslaCam 四目录';
+  text += '<br>数据盘其余空间留给归档/缓存；车机可见容量: <b>' + v + 'G</b>';
+  if (!ok) text += '<br><span style="color:var(--amber)">虚拟盘至少 32G，且不能超过 ' + maxG + 'G</span>';
   out.innerHTML = text;
   if (btn) btn.disabled = !ok || ((rebuildData && rebuildData.missing_tools || []).length > 0);
 }
@@ -7280,11 +7265,9 @@ async function storageRebuild() {
   if (!rebuildData || !rebuildData.ok) { toast('❌ 数据盘状态未就绪'); return; }
   const cur = rebuildData.current || {};
   const v = Math.floor(+document.getElementById('rb-size').value || 0);
-  const music = document.getElementById('rb-music').checked;
-  const pct = Math.floor(+document.getElementById('rb-percent').value || 80);
   const maxG = Math.floor(((rebuildData.limits && rebuildData.limits.max_image_bytes) || 0) / 1073741824);
   if (v < 32 || v > maxG) { toast('❌ 虚拟盘容量需在 32 - ' + maxG + 'G 之间'); return; }
-  if (!confirm('第一遍确认：这会清空整块数据盘 ' + cur.device + '，重建 GPT + XFS，并创建新的 MBR 虚拟盘。\n所有旧录像、缓存和作品都会丢失，不可恢复。\n不重启整机，但哨兵服务会暂停约 1-2 分钟。\n确定继续吗？')) return;
+  if (!confirm('第一遍确认：这会清空整块数据盘 ' + cur.device + '，重建 MBR + XFS，并创建新的 0 偏移裸 exFAT 虚拟盘。\n所有旧录像、缓存和作品都会丢失，不可恢复。\n不重启整机，但哨兵服务会暂停约 1-2 分钟。\n确定继续吗？')) return;
   const c = prompt('第二遍确认：请输入数据盘序列号。\n序列号: ' + (cur.serial || ''));
   if (c === null) return;
   if (c !== (cur.serial || '')) { toast('序列号不一致，已取消'); return; }
@@ -7296,7 +7279,7 @@ async function storageRebuild() {
   try {
     const j = await (await fetch('/api/storage/rebuild/start', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({
       device: cur.device, stable_path: rebuildData.stable_path, serial: cur.serial,
-      image_size_g: v, music: music, teslacam_percent: pct, confirm: c, otg_disconnected: true
+      image_size_g: v, confirm: c, otg_disconnected: true
     })})).json();
     if (!j.ok) { toast('❌ ' + (j.msg || '提交失败')); rebuildBusy = false; rebuildCalc(); return; }
     if (box) box.innerHTML = '✅ ' + escH(j.msg || '任务已提交') + '<br>初始化中，服务暂停，页面会自动重连...';

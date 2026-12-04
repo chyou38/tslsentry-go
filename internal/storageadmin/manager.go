@@ -476,14 +476,16 @@ func (m *Manager) Initialize(ctx context.Context, request InitializeRequest) (re
 	if !request.Reinitialize && !candidate.CanInitialize && !candidate.CanResume {
 		return Candidate{}, &InputError{Message: candidate.Reason}
 	}
+	if request.MusicEnabled {
+		return Candidate{}, &InputError{Message: "SentryPod 单卷布局不支持音乐分区"}
+	}
 	writableBytes, err := chooseImageSize(candidate.SizeBytes)
 	if err != nil {
 		return Candidate{}, err
 	}
-	advertisedBytes, err := chooseAdvertisedSize(candidate.SizeBytes)
-	if err != nil {
-		return Candidate{}, err
-	}
+	// 裸 exFAT 卷直接铺满镜像，车机看到的就是预分配的整卷容量；不能再保留
+	// 卷尾稀疏区，否则车机写入会越过外层已预分配范围。
+	advertisedBytes := writableBytes
 	teslaCamPercent := request.TeslaCamPercent
 	if teslaCamPercent == 0 {
 		teslaCamPercent = defaultTeslaCamPercent
@@ -570,13 +572,14 @@ func (m *Manager) Initialize(ctx context.Context, request InitializeRequest) (re
 		if err != nil {
 			return Candidate{}, err
 		}
-		if _, err := imageinit.PlanLayout(writableBytes, request.MusicEnabled, teslaCamPercent); err != nil {
+		// 裸 exFAT 卷必须与 LUN 容量一致：实际可写容量就是镜像容量。
+		advertisedBytes = writableBytes
+		if _, err := imageinit.PlanLayout(writableBytes, false, teslaCamPercent); err != nil {
 			return Candidate{}, &InputError{Message: err.Error()}
 		}
 		_, err = m.imageInit.Run(ctx, imageinit.Options{
 			DataRoot: m.config.DataRoot, ImagePath: m.config.ImagePath,
 			SizeBytes: advertisedBytes, WritableBytes: writableBytes, Label: m.config.ImageLabel,
-			MusicEnabled: request.MusicEnabled, TeslaCamPercent: teslaCamPercent, MusicLabel: "MUSIC",
 			Execute: true,
 		})
 		if err != nil {
@@ -729,15 +732,28 @@ func (m *Manager) verifyExistingImage(ctx context.Context) (resultErr error) {
 	if _, err := m.runner.Run(ctx, "udevadm", "settle"); err != nil {
 		return fmt.Errorf("等待镜像分区设备: %w", err)
 	}
-	partition := loopDevice + "p1"
-	typeOutput, err := m.runner.Run(ctx, "blkid", "-s", "TYPE", "-o", "value", partition)
-	if err != nil || !strings.EqualFold(strings.TrimSpace(string(typeOutput)), "exfat") {
-		return errors.New("已有 TeslaCam 镜像没有有效的 exFAT 分区")
+	volume, err := m.imageVolumeDevice(ctx, loopDevice)
+	if err != nil {
+		return err
 	}
-	if _, err := m.runner.Run(ctx, m.config.FSCKPath, "-n", partition); err != nil {
+	if _, err := m.runner.Run(ctx, m.config.FSCKPath, "-n", volume); err != nil {
 		return fmt.Errorf("只读检查已有 TeslaCam 镜像: %w", err)
 	}
 	return nil
+}
+
+// imageVolumeDevice 同时兼容 SentryPod 式裸 exFAT 卷和旧式 MBR 第一分区。
+func (m *Manager) imageVolumeDevice(ctx context.Context, loopDevice string) (string, error) {
+	for _, candidate := range []string{loopDevice, loopDevice + "p1"} {
+		output, err := m.runner.Run(ctx, "blkid", "-s", "TYPE", "-o", "value", candidate)
+		if err != nil {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(string(output)), "exfat") {
+			return candidate, nil
+		}
+	}
+	return "", errors.New("已有 TeslaCam 镜像没有有效的 exFAT 卷")
 }
 
 func chooseImageSize(deviceSize int64) (int64, error) {
@@ -829,13 +845,9 @@ func (m *Manager) readFileSystemSpace(ctx context.Context) (fileSystemSpace, err
 }
 
 func chooseAdvertisedSize(deviceSize int64) (int64, error) {
-	if err := validateSupportedDeviceSize(deviceSize); err != nil {
-		return 0, err
-	}
-	if deviceSize < minimumDeviceSize {
-		return 0, errors.New("设备容量不足以创建 TeslaCam 虚拟整盘")
-	}
-	return deviceSize / 512 * 512, nil
+	// SentryPod 单卷布局把数据盘剩余空间留给归档区；虚拟 U 盘只占预分配
+	// 的镜像容量，不再向车机虚报整块物理盘。
+	return chooseImageSize(deviceSize)
 }
 
 func validateSupportedDeviceSize(deviceSize int64) error {

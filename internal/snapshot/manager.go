@@ -284,9 +284,13 @@ func (m *Manager) create(ctx context.Context, repairBeforeMount bool) (result Vi
 	if err != nil {
 		return View{}, err
 	}
+	volume, err := m.volumeDevice(ctx, loopDevice)
+	if err != nil {
+		return View{}, err
+	}
 	repairApplied := repairBeforeMount
 	if repairBeforeMount {
-		if err := m.repairLoop(ctx, loopDevice); err != nil {
+		if err := m.repairLoop(ctx, volume); err != nil {
 			return View{}, fmt.Errorf("修复扫描异常的 TeslaCam 快照副本: %w", err)
 		}
 		if err := m.detachLoop(ctx, loopDevice); err != nil {
@@ -297,9 +301,13 @@ func (m *Manager) create(ctx context.Context, repairBeforeMount bool) (result Vi
 		if err != nil {
 			return View{}, err
 		}
+		volume, err = m.volumeDevice(ctx, loopDevice)
+		if err != nil {
+			return View{}, err
+		}
 	}
 	mountAttempted = true
-	firstMountErr := m.mountReadOnly(ctx, loopDevice+"p1", mountPath)
+	firstMountErr := m.mountReadOnly(ctx, volume, mountPath)
 	if firstMountErr != nil && repairApplied {
 		return View{}, fmt.Errorf("修复后只读挂载 TeslaCam 快照: %w", firstMountErr)
 	}
@@ -314,7 +322,11 @@ func (m *Manager) create(ctx context.Context, repairBeforeMount bool) (result Vi
 		if err != nil {
 			return View{}, errors.Join(firstMountErr, err)
 		}
-		if err := m.repairLoop(ctx, loopDevice); err != nil {
+		volume, err = m.volumeDevice(ctx, loopDevice)
+		if err != nil {
+			return View{}, errors.Join(firstMountErr, err)
+		}
+		if err := m.repairLoop(ctx, volume); err != nil {
 			return View{}, errors.Join(firstMountErr, fmt.Errorf("检查并修复 TeslaCam 快照: %w", err))
 		}
 		repairApplied = true
@@ -326,7 +338,11 @@ func (m *Manager) create(ctx context.Context, repairBeforeMount bool) (result Vi
 		if err != nil {
 			return View{}, errors.Join(firstMountErr, err)
 		}
-		if retryErr := m.mountReadOnly(ctx, loopDevice+"p1", mountPath); retryErr != nil {
+		volume, err = m.volumeDevice(ctx, loopDevice)
+		if err != nil {
+			return View{}, errors.Join(firstMountErr, err)
+		}
+		if retryErr := m.mountReadOnly(ctx, volume, mountPath); retryErr != nil {
 			return View{}, errors.Join(
 				fmt.Errorf("首次只读挂载 TeslaCam 快照: %w", firstMountErr),
 				fmt.Errorf("修复后只读挂载 TeslaCam 快照: %w", retryErr),
@@ -359,8 +375,8 @@ func (m *Manager) create(ctx context.Context, repairBeforeMount bool) (result Vi
 	}, nil
 }
 
-func (m *Manager) repairLoop(ctx context.Context, loopDevice string) error {
-	if !loopDevicePattern.MatchString(loopDevice) {
+func (m *Manager) repairLoop(ctx context.Context, volumeDevice string) error {
+	if !loopDevicePattern.MatchString(strings.TrimSuffix(volumeDevice, "p1")) {
 		return errors.New("拒绝修复无效的 loop 设备")
 	}
 	// Debian 11 自带的 exfatprogs 1.1.0 会在写入中间态留下的孤立 0xc1
@@ -370,13 +386,30 @@ func (m *Manager) repairLoop(ctx context.Context, loopDevice string) error {
 	if fsckPath == "" {
 		fsckPath = "fsck.exfat"
 	}
-	if _, err := m.runner.Run(ctx, fsckPath, "-p", loopDevice+"p1"); err != nil {
+	if _, err := m.runner.Run(ctx, fsckPath, "-p", volumeDevice); err != nil {
 		commandError, ok := errors.AsType[*system.CommandError](err)
 		if !ok || commandError.Code != 1 {
 			return err
 		}
 	}
 	return nil
+}
+
+// volumeDevice 同时支持 SentryPod 式裸 exFAT 卷和旧式 MBR 第一分区。
+func (m *Manager) volumeDevice(ctx context.Context, loopDevice string) (string, error) {
+	if !loopDevicePattern.MatchString(loopDevice) {
+		return "", errors.New("拒绝检查无效的 loop 设备")
+	}
+	for _, candidate := range []string{loopDevice, loopDevice + "p1"} {
+		output, err := m.runner.Run(ctx, "blkid", "-s", "TYPE", "-o", "value", candidate)
+		if err != nil {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(string(output)), "exfat") {
+			return candidate, nil
+		}
+	}
+	return "", errors.New("TeslaCam 快照没有可识别的 exFAT 卷")
 }
 
 func (m *Manager) ensureCOWExtentHint(ctx context.Context) error {

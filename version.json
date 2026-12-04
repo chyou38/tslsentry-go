@@ -2,15 +2,15 @@
   "app": "TSL哨兵云",
   "component": "tesla-sentry-go",
   "channel": "beta",
-  "version": "3.2.359",
+  "version": "3.2.360",
   "date": "2026-12-04",
   "binary_url": "https://raw.githubusercontent.com/chyou38/tslsentry-go/beta/bin/tslsentryd-arm64",
-  "sha256": "6e70f75995af4b39a37de3c8092c01eb685b4cb5f028ee83e1a953120577cbe9",
+  "sha256": "0e0961b2f2574eea7401507e80ef12fdc32112703bf96a565a7efc11473ddca2",
   "size": 9502882,
   "notes": [
-    "CarPlay 面板内置 DuckDNS 证书设置，18443 使用 Let's Encrypt 正式证书；证书生效后不再误报解析失败。",
-    "车机在线时原片直读全局限速 4MiB/s，避免网页播放把 USB 总线占满。",
-    "后台预合成一旦遇到车机上线立即取消，不再只拦“新任务”。",
-    "缩略图抽帧在车机在线时直接跳过，缩略图缓存从 USB 数据盘迁到 eMMC。"
+    "虚拟 U 盘改为 SentryPod 式 0 偏移裸 exFAT 卷：无 MBR、无分区表，预置 TeslaCam/RecentClips、SavedClips、SentryClips、EncryptedClips 四个目录。",
+    "物理数据盘改为 MBR 单分区 + XFS(reflink=1)，保留快照能力；不再使用 GPT 和旧式 p1/p2 分区。",
+    "存储重建页面移除音乐分区和 TeslaCam 比例；虚拟盘容量直接作为车机可见整卷容量，数据盘其余空间留给归档/缓存。",
+    "快照、镜像核验和 exFAT 容量保留工具同时兼容裸 exFAT 卷与旧 MBR 镜像，旧盘仍可直接读取。"
   ]
 }

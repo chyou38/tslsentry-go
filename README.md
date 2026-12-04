@@ -4,8 +4,8 @@
 
 - 前端：单页 Web（`internal/sentry/web/assets`），登录后访问设备 `:80`
 - 后端：`cmd/tslsentryd`（主服务）、`cmd/tslsentryd-storage-init`（数据盘/虚拟盘初始化，网页按钮触发，不重启整机）
-- 车机侧：USB Gadget 暴露 MBR/exFAT（卷标 `TESLACAM`）虚拟盘，车机照常写入 TeslaCam 目录
-- 数据盘：单分区 GPT + XFS（`reflink=1`），镜像文件与索引、状态目录都在数据盘上
+- 车机侧：USB Gadget 暴露 0 偏移裸 exFAT（卷标 `TESLACAM`）虚拟盘，无 MBR/分区表，车机照常写入 TeslaCam 目录
+- 数据盘：MBR 单分区 + XFS（`reflink=1`），镜像文件与索引、状态目录都在数据盘上
 
 ## 主要能力
 
@@ -39,7 +39,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
 ## 部署（概要）
 
 1. 数据盘挂载到 `/mnt/tsf-storage`（systemd 单元加 `RequiresMountsFor`，开机等盘）。
-2. 首次用网页「存储与系统状态 → 初始化」生成 `images/teslacam.img`（默认 450G，卷尾保留 5%），或直接调用 `tslsentryd-storage-init`。
+2. 首次用网页「存储与系统状态 → 初始化」生成 `images/teslacam.img`（默认 450G 裸 exFAT 整卷，无卷尾保留区；数据盘另留 5%/8G 安全区），或直接调用 `tslsentryd-storage-init`。
 3. `tslsentryd` 监听 `:80`，通过 USB Gadget 把镜像作为 LUN 交给车机；服务重启不影响车机侧已枚举的 LUN。
 4. 车机开始写入后，后台任务（索引、抽帧、合成、巡检）一律让路，不得干扰车机写 U 盘。
 

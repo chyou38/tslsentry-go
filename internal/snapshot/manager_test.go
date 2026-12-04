@@ -72,7 +72,17 @@ func (r *fakeRunner) Run(_ context.Context, name string, args ...string) ([]byte
 	if name == "losetup" && len(args) > 0 && args[0] == "--list" {
 		return []byte(r.loopList), nil
 	}
+	if name == "blkid" {
+		return []byte("exfat\n"), nil
+	}
 	return nil, nil
+}
+
+func newTestManager(runner system.Runner, config Config) *Manager {
+	m := New(runner, config)
+	m.space = func(string) (uint64, uint64, error) { return 1 << 40, 1 << 39, nil }
+	m.volumeSpace = func(string) (uint64, uint64, error) { return 100 << 30, 95 << 30, nil }
+	return m
 }
 
 func TestManagerCreateStopsBeforeCopyWhenSpaceIsLow(t *testing.T) {
@@ -96,7 +106,7 @@ func TestManagerCreateStopsBeforeCopyWhenSpaceIsLow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	manager := New(runner, Config{ImagePath: imagePath, SnapshotPath: snapshotPath, MountRoot: mountRoot, Policy: policy})
+	manager := newTestManager(runner, Config{ImagePath: imagePath, SnapshotPath: snapshotPath, MountRoot: mountRoot, Policy: policy})
 	manager.space = func(string) (uint64, uint64, error) { return 100, 5, nil }
 	_, err = manager.Create(t.Context())
 	if !errors.Is(err, ErrInsufficientSpace) {
@@ -132,7 +142,7 @@ func TestManagerRecoverOnlyRemovesManagedResources(t *testing.T) {
 	}
 
 	runner := &fakeRunner{notMounted: true, loopList: "/dev/loop7 " + imagePath + "\n/dev/loop8 /var/lib/other.img\n"}
-	manager := New(runner, Config{SnapshotPath: snapshotPath, MountRoot: mountRoot, Policy: testSnapshotPolicy(t)})
+	manager := newTestManager(runner, Config{SnapshotPath: snapshotPath, MountRoot: mountRoot, Policy: testSnapshotPolicy(t)})
 	if err := manager.Recover(t.Context()); err != nil {
 		t.Fatalf("Recover() error = %v", err)
 	}
@@ -177,7 +187,7 @@ func TestManagerRemoveDetachesLoopWhenFUSEAlreadyUnmounted(t *testing.T) {
 	}
 
 	runner := &fakeRunner{notMounted: true}
-	manager := New(runner, Config{SnapshotPath: snapshotPath, MountRoot: mountRoot, Policy: testSnapshotPolicy(t)})
+	manager := newTestManager(runner, Config{SnapshotPath: snapshotPath, MountRoot: mountRoot, Policy: testSnapshotPolicy(t)})
 	err := manager.Remove(t.Context(), View{ID: "test", ImagePath: imagePath, MountPath: mountPath, LoopDevice: "/dev/loop7"})
 	if err != nil {
 		t.Fatalf("Remove() error = %v", err)
@@ -204,7 +214,7 @@ func TestManagerCreateFallsBackToExFATFUSE(t *testing.T) {
 	}
 
 	runner := &fakeRunner{failKernelMount: true}
-	manager := New(runner, Config{ImagePath: imagePath, SnapshotPath: snapshotPath, MountRoot: mountRoot, Policy: testSnapshotPolicy(t)})
+	manager := newTestManager(runner, Config{ImagePath: imagePath, SnapshotPath: snapshotPath, MountRoot: mountRoot, Policy: testSnapshotPolicy(t)})
 	if _, err := manager.Create(t.Context()); err != nil {
 		t.Fatalf("Create() error = %v", err)
 	}
@@ -234,7 +244,7 @@ func TestManagerCreateAcceptsRepairedFilesystem(t *testing.T) {
 		failErr:       &system.CommandError{Name: "fsck.exfat", Code: 1, Internal: errors.New("已修复")},
 		mountFailures: 1,
 	}
-	manager := New(runner, Config{ImagePath: imagePath, SnapshotPath: snapshotPath, MountRoot: mountRoot, Policy: testSnapshotPolicy(t)})
+	manager := newTestManager(runner, Config{ImagePath: imagePath, SnapshotPath: snapshotPath, MountRoot: mountRoot, Policy: testSnapshotPolicy(t)})
 	view, err := manager.Create(t.Context())
 	if err != nil {
 		t.Fatalf("Create() error = %v", err)
@@ -264,7 +274,7 @@ func TestManagerCreateRepairedRepairsOnlyNewSnapshotCopyBeforeMount(t *testing.T
 	}
 
 	runner := &fakeRunner{}
-	manager := New(runner, Config{
+	manager := newTestManager(runner, Config{
 		ImagePath: imagePath, SnapshotPath: snapshotPath, MountRoot: mountRoot,
 		FSCKPath: "/opt/teslabox/media/bin/teslabox-fsck.exfat", Policy: testSnapshotPolicy(t),
 	})
@@ -275,7 +285,7 @@ func TestManagerCreateRepairedRepairsOnlyNewSnapshotCopyBeforeMount(t *testing.T
 	if !view.RepairApplied {
 		t.Fatal("CreateRepaired() did not report the repair")
 	}
-	wantNames := []string{"/usr/sbin/xfs_io", "cp", "losetup", "/opt/teslabox/media/bin/teslabox-fsck.exfat", "losetup", "losetup", "mount"}
+	wantNames := []string{"/usr/sbin/xfs_io", "cp", "losetup", "blkid", "/opt/teslabox/media/bin/teslabox-fsck.exfat", "losetup", "losetup", "blkid", "mount"}
 	gotNames := make([]string, 0, len(runner.commands))
 	for _, item := range runner.commands {
 		gotNames = append(gotNames, item.name)
@@ -286,10 +296,10 @@ func TestManagerCreateRepairedRepairsOnlyNewSnapshotCopyBeforeMount(t *testing.T
 	if slices.Contains(runner.commands[2].args, "--read-only") {
 		t.Fatalf("repair loop args = %v, must be writable", runner.commands[2].args)
 	}
-	if !slices.Contains(runner.commands[5].args, "--read-only") {
+	if !slices.Contains(runner.commands[6].args, "--read-only") {
 		t.Fatalf("final loop args = %v, want read-only", runner.commands[5].args)
 	}
-	if got := runner.commands[3].args; !reflect.DeepEqual(got, []string{"-p", "/dev/loop7p1"}) {
+	if got := runner.commands[4].args; !reflect.DeepEqual(got, []string{"-p", "/dev/loop7"}) {
 		t.Fatalf("fsck args = %v", got)
 	}
 	if _, err := os.Stat(imagePath); err != nil {
@@ -314,7 +324,7 @@ func TestManagerCreateUsesReflinkAndReadOnlyMount(t *testing.T) {
 	}
 
 	runner := &fakeRunner{}
-	manager := New(runner, Config{ImagePath: imagePath, SnapshotPath: snapshotPath, MountRoot: mountRoot, Policy: testSnapshotPolicy(t)})
+	manager := newTestManager(runner, Config{ImagePath: imagePath, SnapshotPath: snapshotPath, MountRoot: mountRoot, Policy: testSnapshotPolicy(t)})
 	manager.now = func() time.Time { return time.Date(2026, 7, 16, 8, 9, 10, 123, time.UTC) }
 	view, err := manager.Create(t.Context())
 	if err != nil {
@@ -329,7 +339,7 @@ func TestManagerCreateUsesReflinkAndReadOnlyMount(t *testing.T) {
 	if view.RepairApplied {
 		t.Fatal("Create() reported a repair for a directly mounted snapshot")
 	}
-	wantNames := []string{"/usr/sbin/xfs_io", "cp", "losetup", "mount"}
+	wantNames := []string{"/usr/sbin/xfs_io", "cp", "losetup", "blkid", "mount"}
 	gotNames := make([]string, 0, len(runner.commands))
 	for _, item := range runner.commands {
 		gotNames = append(gotNames, item.name)
@@ -343,7 +353,7 @@ func TestManagerCreateUsesReflinkAndReadOnlyMount(t *testing.T) {
 	if got := runner.commands[1].args[:2]; !reflect.DeepEqual(got, []string{"--reflink=always", "--sparse=auto"}) {
 		t.Fatalf("cp args = %v", runner.commands[1].args)
 	}
-	if got := runner.commands[3].args[1]; got != "ro,nosuid,nodev,noexec" {
+	if got := runner.commands[4].args[1]; got != "ro,nosuid,nodev,noexec" {
 		t.Fatalf("mount options = %q", got)
 	}
 	if slices.ContainsFunc(runner.commands, func(item command) bool { return item.name == "fsck.exfat" }) {
@@ -368,7 +378,7 @@ func TestManagerCreateAppliesCOWExtentHintOnlyOnce(t *testing.T) {
 	}
 
 	runner := &fakeRunner{}
-	manager := New(runner, Config{ImagePath: imagePath, SnapshotPath: snapshotPath, MountRoot: mountRoot, Policy: testSnapshotPolicy(t)})
+	manager := newTestManager(runner, Config{ImagePath: imagePath, SnapshotPath: snapshotPath, MountRoot: mountRoot, Policy: testSnapshotPolicy(t)})
 	manager.now = func() time.Time { return time.Date(2026, 8, 12, 8, 9, 10, 123, time.UTC) }
 	first, err := manager.Create(t.Context())
 	if err != nil {
@@ -414,7 +424,7 @@ func TestManagerCreateStopsBeforeCopyWhenCOWExtentHintFails(t *testing.T) {
 	}
 
 	runner := &fakeRunner{failName: "/usr/sbin/xfs_io"}
-	manager := New(runner, Config{ImagePath: imagePath, SnapshotPath: snapshotPath, MountRoot: mountRoot, Policy: testSnapshotPolicy(t)})
+	manager := newTestManager(runner, Config{ImagePath: imagePath, SnapshotPath: snapshotPath, MountRoot: mountRoot, Policy: testSnapshotPolicy(t)})
 	_, err := manager.Create(t.Context())
 	if err == nil || !strings.Contains(err.Error(), "COW extent 保护") {
 		t.Fatalf("Create() error = %v", err)

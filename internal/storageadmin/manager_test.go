@@ -195,11 +195,8 @@ func TestManagerShrinksExistingCapacityReserveAfterPreallocation(t *testing.T) {
 		return exfatreserve.Status{VolumeBytes: 128_000_000_000, ReservedBytes: 10_000_000_000}, nil
 	}
 	result, err := manager.MigrateAdvertisedCapacity(t.Context(), CapacityMigrationRequest{ConfirmOTGDisconnected: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !result.Changed || !result.FileSystemChecked || !result.RequiresColdBoot || result.WritableBytes != 118_000_000_000 {
-		t.Fatalf("result = %#v", result)
+	if err == nil || !strings.Contains(err.Error(), "现有镜像已经大于") {
+		t.Fatalf("MigrateAdvertisedCapacity() result = %#v, error = %v", result, err)
 	}
 }
 
@@ -304,7 +301,7 @@ func TestManagerInitializeRejectsActiveGadgetBeforeDiskCommands(t *testing.T) {
 	}
 }
 
-func TestManagerInitializeUsesFullCapacityAndMusicLayout(t *testing.T) {
+func TestManagerInitializeRejectsMusicPartition(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	registry := storage.NewFileRegistry(filepath.Join(t.TempDir(), "registry.json"))
@@ -318,18 +315,15 @@ func TestManagerInitializeUsesFullCapacityAndMusicLayout(t *testing.T) {
 		DataLabel: "TESLABOX", ImageLabel: "TESLACAM",
 	}, fakeRunner{}, registry, fakeLister{devices: []driveinit.Device{device}}, &fakeDriveInitializer{root: root}, imageInitializer, &fakeController{})
 
-	result, err := manager.Initialize(t.Context(), InitializeRequest{
+	_, err := manager.Initialize(t.Context(), InitializeRequest{
 		StablePath: device.RequestedPath, ConfirmSerial: device.Serial, ConfirmErase: true,
 		ConfirmOTGDisconnected: true, MusicEnabled: true, TeslaCamPercent: 80,
 	})
-	if err != nil {
-		t.Fatal(err)
+	if err == nil || !strings.Contains(err.Error(), "不支持音乐分区") {
+		t.Fatalf("Initialize() error = %v, want music rejection", err)
 	}
-	if result.PlannedImageSizeBytes != 500_000_000_000 || result.PlannedWritableBytes != 475_000_000_000 {
-		t.Fatalf("planned capacities = %d/%d", result.PlannedImageSizeBytes, result.PlannedWritableBytes)
-	}
-	if imageInitializer.options.SizeBytes != 500_000_000_000 || imageInitializer.options.WritableBytes != 475_000_000_000 || !imageInitializer.options.MusicEnabled || imageInitializer.options.TeslaCamPercent != 80 || imageInitializer.options.MusicLabel != "MUSIC" {
-		t.Fatalf("image options = %#v", imageInitializer.options)
+	if imageInitializer.calls != 0 {
+		t.Fatalf("image initializer calls = %d", imageInitializer.calls)
 	}
 }
 
@@ -512,7 +506,7 @@ func TestClassifyReadyManagedDeviceAllowsReinitialize(t *testing.T) {
 	}
 	record := storage.DeviceRecord{StablePath: device.RequestedPath, Serial: device.Serial, SizeBytes: device.Size, UUID: "ready-uuid", Status: "ready"}
 	candidate := classify(device, []storage.DeviceRecord{record}, record, true, "/var/lib/teslabox", "TESLABOX", storagepolicy.DefaultSnapshotReservePolicy())
-	if !candidate.Initialized || !candidate.Active || !candidate.CanReinitialize || candidate.PlannedImageSizeBytes != 500_000_000_000 || candidate.PlannedWritableBytes != 475_000_000_000 {
+	if !candidate.Initialized || !candidate.Active || !candidate.CanReinitialize || candidate.PlannedImageSizeBytes != 475_000_000_000 || candidate.PlannedWritableBytes != 475_000_000_000 {
 		t.Fatalf("candidate = %#v", candidate)
 	}
 }
@@ -660,27 +654,29 @@ func TestManagerInitializeRejectsDriveAboveTwoTBBeforeMaintenance(t *testing.T) 
 	}
 }
 
-func TestChooseAdvertisedSizeUsesRealSectorAlignedCapacity(t *testing.T) {
+func TestChooseAdvertisedSizeMatchesImageBudget(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name       string
 		deviceSize int64
-		want       int64
 		wantErr    bool
 	}{
-		{name: "sector aligned real capacity", deviceSize: 123_924_905_999, want: 123_924_905_984},
-		{name: "exactly 2 TB remains supported", deviceSize: maximumSupportedDeviceSize, want: maximumSupportedDeviceSize},
+		{name: "sector aligned real capacity", deviceSize: 123_924_905_999},
+		{name: "exactly 2 TB remains supported", deviceSize: maximumSupportedDeviceSize},
 		{name: "one byte above 2 TB is rejected", deviceSize: maximumSupportedDeviceSize + 1, wantErr: true},
 		{name: "4 TB is rejected instead of truncated", deviceSize: 4_000_000_000_000, wantErr: true},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			got, err := chooseAdvertisedSize(test.deviceSize)
-			if (err != nil) != test.wantErr || got != test.want {
+			if (err != nil) != test.wantErr {
 				t.Fatalf("chooseAdvertisedSize() = %d, %v", got, err)
 			}
-			if err == nil && got%512 != 0 {
-				t.Fatalf("advertised size %d is not sector aligned", got)
+			if err == nil {
+				want, wantErr := chooseImageSize(test.deviceSize)
+				if wantErr != nil || got != want {
+					t.Fatalf("chooseAdvertisedSize() = %d, want %d (err %v)", got, want, wantErr)
+				}
 			}
 		})
 	}

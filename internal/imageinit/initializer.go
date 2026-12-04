@@ -12,21 +12,19 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/chyou38/tslsentry-go/internal/exfatreserve"
 	"github.com/chyou38/tslsentry-go/internal/system"
 )
 
 const (
-	minimumImageSize          = 32 * 1000 * 1000 * 1000
-	minimumReserve            = 8 * 1024 * 1024 * 1024
-	minimumTeslaCamPartition  = 32 * 1000 * 1000 * 1000
-	minimumMusicPartition     = 1 * 1000 * 1000 * 1000
-	minimumTeslaCamPercentage = 10
-	maximumTeslaCamPercentage = 95
-	bytesPerMiB               = 1024 * 1024
+	minimumImageSize = 32 * 1000 * 1000 * 1000
+	minimumReserve   = 8 * 1024 * 1024 * 1024
 )
 
 // Options 保存虚拟磁盘初始化的显式参数。
+//
+// MusicEnabled、TeslaCamPercent、MusicLabel 仅为兼容旧任务文件保留。
+// SentryPod 式单卷布局没有分区表，也不再创建第二个音乐分区；传入音乐
+// 参数会直接拒绝，避免生成车机无法识别的混合布局。
 type Options struct {
 	DataRoot        string
 	ImagePath       string
@@ -39,7 +37,7 @@ type Options struct {
 	Execute         bool
 }
 
-// Layout 描述车机最终看到的两个分区容量，便于页面准确预览初始化结果。
+// Layout 描述车机最终看到的 TeslaCam 卷容量。MusicBytes 仅用于兼容旧页面。
 type Layout struct {
 	TeslaCamBytes int64
 	MusicBytes    int64
@@ -145,18 +143,14 @@ func (i *OSInspector) Inspect(ctx context.Context, options Options) (Environment
 
 // Initializer 在完成环境核验后创建可供 Gadget 导出的 TeslaCam 镜像。
 type Initializer struct {
-	inspector              Inspector
-	runner                 system.Runner
-	lookPath               func(string) (string, error)
-	installCapacityReserve func(string, int64) (exfatreserve.Status, error)
+	inspector Inspector
+	runner    system.Runner
+	lookPath  func(string) (string, error)
 }
 
 // New 创建镜像初始化器。
 func New(inspector Inspector, runner system.Runner) *Initializer {
-	return &Initializer{
-		inspector: inspector, runner: runner, lookPath: exec.LookPath,
-		installCapacityReserve: exfatreserve.Install,
-	}
+	return &Initializer{inspector: inspector, runner: runner, lookPath: exec.LookPath}
 }
 
 // Run 默认只返回计划，Execute 为真时才创建镜像和文件系统。
@@ -165,7 +159,7 @@ func (i *Initializer) Run(ctx context.Context, options Options) (result Result, 
 		return Result{}, err
 	}
 	writableBytes := effectiveWritableBytes(options)
-	layout, err := PlanLayout(layoutCapacityBytes(options), options.MusicEnabled, options.TeslaCamPercent)
+	layout, err := PlanLayout(writableBytes, options.MusicEnabled, options.TeslaCamPercent)
 	if err != nil {
 		return Result{}, err
 	}
@@ -193,20 +187,19 @@ func (i *Initializer) Run(ctx context.Context, options Options) (result Result, 
 			if removeErr := os.Remove(environment.ImagePath); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
 				err = errors.Join(err, fmt.Errorf("清理未完成镜像: %w", removeErr))
 			}
-			if removeErr := os.Remove(exfatreserve.MarkerPath(environment.ImagePath)); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
-				err = errors.Join(err, fmt.Errorf("清理未完成容量保护标记: %w", removeErr))
-			}
 		}
 	}()
 
-	for _, command := range imageCreationCommands(environment.ImagePath, options, layout) {
+	for _, command := range imageCreationCommands(environment.ImagePath, options) {
 		if _, err = i.runner.Run(ctx, command.Name, command.Args...); err != nil {
 			return result, fmt.Errorf("创建镜像步骤 %s 失败: %w", command.Name, err)
 		}
 		created = true
 	}
 
-	loopOutput, runErr := i.runner.Run(ctx, "losetup", "--find", "--show", "--partscan", environment.ImagePath)
+	// SentryPod 的 teslacam.img 是 0 偏移裸 exFAT 卷，不带 MBR，也不带分区表。
+	// 因此 losetup 不能再要求 --partscan，mkfs 和挂载都直接针对 loop 设备本身。
+	loopOutput, runErr := i.runner.Run(ctx, "losetup", "--find", "--show", environment.ImagePath)
 	if runErr != nil {
 		return result, fmt.Errorf("关联镜像 loop 设备: %w", runErr)
 	}
@@ -224,17 +217,8 @@ func (i *Initializer) Run(ctx context.Context, options Options) (result Result, 
 		}
 	}()
 
-	partition := loopDevice + "p1"
-	if _, err = i.runner.Run(ctx, "udevadm", "settle"); err != nil {
-		return result, fmt.Errorf("等待镜像分区设备: %w", err)
-	}
-	if _, err = i.runner.Run(ctx, tools.exFAT, "-L", options.Label, partition); err != nil {
-		return result, fmt.Errorf("格式化 TeslaCam 分区: %w", err)
-	}
-	if options.MusicEnabled {
-		if _, err = i.runner.Run(ctx, tools.vfat, "-F", "32", "-n", options.MusicLabel, loopDevice+"p2"); err != nil {
-			return result, fmt.Errorf("格式化音乐分区: %w", err)
-		}
+	if _, err = i.runner.Run(ctx, tools.exFAT, "-L", options.Label, loopDevice); err != nil {
+		return result, fmt.Errorf("格式化裸 exFAT 卷: %w", err)
 	}
 
 	mountPath, err := os.MkdirTemp("/run", "teslabox-image-init-")
@@ -250,12 +234,14 @@ func (i *Initializer) Run(ctx context.Context, options Options) (result Result, 
 			}
 		}
 	}()
-	if _, err = i.runner.Run(ctx, "/sbin/mount.exfat-fuse", partition, mountPath); err != nil {
-		return result, fmt.Errorf("挂载 TeslaCam 分区: %w", err)
+	if _, err = i.runner.Run(ctx, "/sbin/mount.exfat-fuse", loopDevice, mountPath); err != nil {
+		return result, fmt.Errorf("挂载裸 exFAT 卷: %w", err)
 	}
 	mounted = true
-	if err = os.Mkdir(filepath.Join(mountPath, "TeslaCam"), 0o755); err != nil {
-		return result, fmt.Errorf("创建 TeslaCam 目录: %w", err)
+	for _, directory := range teslaCamDirectories() {
+		if err = os.MkdirAll(filepath.Join(mountPath, directory), 0o755); err != nil {
+			return result, fmt.Errorf("创建 %s 目录: %w", directory, err)
+		}
 	}
 	if _, err = i.runner.Run(ctx, "sync"); err != nil {
 		return result, fmt.Errorf("同步 TeslaCam 镜像: %w", err)
@@ -268,17 +254,6 @@ func (i *Initializer) Run(ctx context.Context, options Options) (result Result, 
 		return result, fmt.Errorf("解除 TeslaCam loop 设备: %w", err)
 	}
 	loopAttached = false
-	if shouldInstallCapacityReserve(options) {
-		if i.installCapacityReserve == nil {
-			return result, errors.New("TeslaCam 安全容量保留区安装器不可用")
-		}
-		if _, err = i.installCapacityReserve(environment.ImagePath, writableBytes); err != nil {
-			return result, fmt.Errorf("安装 TeslaCam 安全容量保留区: %w", err)
-		}
-		if err = i.verifyCapacityReserveFileSystem(ctx, tools.fsckExFAT, environment.ImagePath); err != nil {
-			return result, err
-		}
-	}
 	result.WasExecuted = true
 	return result, nil
 }
@@ -286,11 +261,10 @@ func (i *Initializer) Run(ctx context.Context, options Options) (result Result, 
 type formattingTools struct {
 	exFAT     string
 	fsckExFAT string
-	vfat      string
 }
 
-// requiredFormattingTools 在写入镜像前验证所有外部程序，避免已经擦除数据盘后才因缺少系统依赖而中断。
-func (i *Initializer) requiredFormattingTools(options Options) (formattingTools, error) {
+// requiredFormattingTools 在写入镜像前验证所有外部程序，避免已经创建镜像后才因缺少系统依赖而中断。
+func (i *Initializer) requiredFormattingTools(Options) (formattingTools, error) {
 	if _, err := i.findTool("fallocate", "util-linux"); err != nil {
 		return formattingTools{}, err
 	}
@@ -305,39 +279,7 @@ func (i *Initializer) requiredFormattingTools(options Options) (formattingTools,
 	if err != nil {
 		return formattingTools{}, err
 	}
-	tools := formattingTools{exFAT: exFAT, fsckExFAT: fsckExFAT}
-	if !options.MusicEnabled {
-		return tools, nil
-	}
-	vfat, err := i.findTool("mkfs.vfat", "dosfstools")
-	if err != nil {
-		return formattingTools{}, err
-	}
-	tools.vfat = vfat
-	return tools, nil
-}
-
-func (i *Initializer) verifyCapacityReserveFileSystem(ctx context.Context, fsckExFAT, imagePath string) (resultErr error) {
-	output, err := i.runner.Run(ctx, "losetup", "--find", "--show", "--read-only", "--partscan", imagePath)
-	if err != nil {
-		return fmt.Errorf("建立容量保留区校验 loop 设备: %w", err)
-	}
-	loopDevice := strings.TrimSpace(string(output))
-	if !strings.HasPrefix(loopDevice, "/dev/loop") || strings.ContainsAny(loopDevice, " \t\r\n") {
-		return fmt.Errorf("losetup 返回了异常设备路径 %q", loopDevice)
-	}
-	defer func() {
-		if _, detachErr := i.runner.Run(context.WithoutCancel(ctx), "losetup", "--detach", loopDevice); detachErr != nil {
-			resultErr = errors.Join(resultErr, fmt.Errorf("解除容量保留区校验 loop 设备: %w", detachErr))
-		}
-	}()
-	if _, err := i.runner.Run(ctx, "udevadm", "settle"); err != nil {
-		return fmt.Errorf("等待容量保留区校验分区设备: %w", err)
-	}
-	if _, err := i.runner.Run(ctx, fsckExFAT, "-n", loopDevice+"p1"); err != nil {
-		return fmt.Errorf("只读检查容量保护后的 TeslaCam 文件系统: %w", err)
-	}
-	return nil
+	return formattingTools{exFAT: exFAT, fsckExFAT: fsckExFAT}, nil
 }
 
 func (i *Initializer) findTool(name, packageName string) (string, error) {
@@ -367,19 +309,17 @@ func validateOptions(options Options) error {
 	if options.WritableBytes < 0 || options.WritableBytes > options.SizeBytes {
 		return errors.New("writable-bytes 必须大于 0 且不能超过车机可见整盘容量")
 	}
+	if options.WritableBytes > 0 && options.WritableBytes != options.SizeBytes {
+		return errors.New("裸 exFAT 卷必须整卷预分配，writable-bytes 必须等于 size-bytes")
+	}
 	if effectiveWritableBytes(options) < minimumImageSize {
 		return fmt.Errorf("writable-bytes 不能小于 %d", minimumImageSize)
 	}
+	if options.MusicEnabled {
+		return errors.New("SentryPod 单卷布局不支持音乐分区；请关闭音乐分区后重建")
+	}
 	if strings.TrimSpace(options.Label) == "" || len(options.Label) > 15 || strings.ContainsAny(options.Label, "/\\\t\r\n") {
 		return errors.New("label 必须是 1 到 15 字节且不含路径分隔符或空白的 exFAT 卷标")
-	}
-	if options.MusicEnabled {
-		if options.TeslaCamPercent < minimumTeslaCamPercentage || options.TeslaCamPercent > maximumTeslaCamPercentage {
-			return fmt.Errorf("TeslaCam 分区比例必须在 %d%% 到 %d%% 之间", minimumTeslaCamPercentage, maximumTeslaCamPercentage)
-		}
-		if strings.TrimSpace(options.MusicLabel) == "" || len(options.MusicLabel) > 11 || strings.ContainsAny(options.MusicLabel, "/\\\t\r\n") {
-			return errors.New("music-label 必须是 1 到 11 字节且不含路径分隔符或空白的 FAT32 卷标")
-		}
 	}
 	return nil
 }
@@ -404,17 +344,16 @@ func validateEnvironment(environment Environment, imageSize int64) error {
 }
 
 func buildPlan(imagePath string, options Options, layout Layout) []Command {
-	commands := imageCreationCommands(imagePath, options, layout)
+	commands := imageCreationCommands(imagePath, options)
 	commands = append(commands,
-		Command{Name: "losetup", Args: []string{"--find", "--show", "--partscan", imagePath}},
-		Command{Name: "mkfs.exfat", Args: []string{"-L", options.Label, "<loop-device>p1"}},
+		Command{Name: "losetup", Args: []string{"--find", "--show", imagePath}},
+		Command{Name: "mkfs.exfat", Args: []string{"-L", options.Label, "<loop-device>"}},
+		Command{Name: "/sbin/mount.exfat-fuse", Args: []string{"<loop-device>", "<temporary-mount>"}},
 	)
-	if options.MusicEnabled {
-		commands = append(commands, Command{Name: "mkfs.vfat", Args: []string{"-F", "32", "-n", options.MusicLabel, "<loop-device>p2"}})
+	for _, directory := range teslaCamDirectories() {
+		commands = append(commands, Command{Name: "mkdir", Args: []string{"-p", "<temporary-mount>/" + directory}})
 	}
 	commands = append(commands,
-		Command{Name: "/sbin/mount.exfat-fuse", Args: []string{"<loop-device>p1", "<temporary-mount>"}},
-		Command{Name: "mkdir", Args: []string{"<temporary-mount>/TeslaCam"}},
 		Command{Name: "sync"},
 		Command{Name: "umount", Args: []string{"<temporary-mount>"}},
 		Command{Name: "losetup", Args: []string{"--detach", "<loop-device>"}},
@@ -422,30 +361,16 @@ func buildPlan(imagePath string, options Options, layout Layout) []Command {
 	return commands
 }
 
-func imageCreationCommands(imagePath string, options Options, layout Layout) []Command {
+func imageCreationCommands(imagePath string, options Options) []Command {
 	writableBytes := effectiveWritableBytes(options)
-	commands := []Command{
+	return []Command{
 		// 稀疏镜像会把车机的顺序写入持续拆成新的 XFS extent；完整预分配可避免新盘从首次录像开始累积严重碎片。
 		{Name: "fallocate", Args: []string{"--length", strconv.FormatInt(writableBytes, 10), "--", imagePath}},
-		// LUN 使用真实设备容量；只有安全可写区在外层 XFS 预分配，卷尾保留簇继续保持稀疏。
+		// 裸 exFAT 卷直接铺满镜像；不再保留卷尾 MBR 分区或 TBRESERVE 文件。
 		{Name: "truncate", Args: []string{"--size", strconv.FormatInt(options.SizeBytes, 10), "--", imagePath}},
 		// reflink 快照存在时覆盖写仍会触发 COW；1 MiB 提示让 XFS 为这些写入预留连续空间，降低块层 IOPS 峰值。
 		{Name: "/usr/sbin/xfs_io", Args: []string{"-c", "cowextsize 1m", imagePath}},
-		{Name: "parted", Args: []string{"--script", imagePath, "mklabel", "msdos"}},
 	}
-	// exFAT 与 NTFS 在 MBR 中共用 0x07 类型码；先声明 ntfs 才能稳定写入车机需要的分区类型码。
-	if !options.MusicEnabled {
-		// 单 TeslaCam 分区覆盖完整 LUN，卷尾保留文件负责限制空闲容量，车机因此能读取真实卷总容量。
-		return append(commands, Command{Name: "parted", Args: []string{"--script", "--align", "optimal", imagePath, "mkpart", "primary", "ntfs", "1MiB", "100%"}})
-	}
-	// FAT32 音乐分区暂不支持同等强度的卷尾保留校验，继续使用物理安全边界，避免尾部稀疏区被写穿。
-	writableEnd := strconv.FormatInt(writableBytes/bytesPerMiB, 10) + "MiB"
-	teslaCamEndMiB := 1 + layout.TeslaCamBytes/bytesPerMiB
-	boundary := strconv.FormatInt(teslaCamEndMiB, 10) + "MiB"
-	return append(commands,
-		Command{Name: "parted", Args: []string{"--script", "--align", "optimal", imagePath, "mkpart", "primary", "ntfs", "1MiB", boundary}},
-		Command{Name: "parted", Args: []string{"--script", "--align", "optimal", imagePath, "mkpart", "primary", "fat32", boundary, writableEnd}},
-	)
 }
 
 func effectiveWritableBytes(options Options) int64 {
@@ -455,39 +380,26 @@ func effectiveWritableBytes(options Options) int64 {
 	return options.SizeBytes
 }
 
-func layoutCapacityBytes(options Options) int64 {
-	if !options.MusicEnabled {
-		return options.SizeBytes
+func teslaCamDirectories() []string {
+	return []string{
+		"TeslaCam",
+		"TeslaCam/RecentClips",
+		"TeslaCam/SavedClips",
+		"TeslaCam/SentryClips",
+		"TeslaCam/EncryptedClips",
 	}
-	return effectiveWritableBytes(options)
 }
 
-func shouldInstallCapacityReserve(options Options) bool {
-	return !options.MusicEnabled && options.WritableBytes > 0 && options.WritableBytes < options.SizeBytes
-}
-
-// PlanLayout 在执行任何磁盘写入前验证分区比例并返回实际 MiB 对齐容量。
-func PlanLayout(sizeBytes int64, musicEnabled bool, teslaCamPercent int) (Layout, error) {
-	usableMiB := sizeBytes/bytesPerMiB - 1
-	if usableMiB <= 0 {
-		return Layout{}, errors.New("镜像容量不足以创建分区")
+// PlanLayout 验证单卷容量。SentryPod 布局只有 TeslaCam 一个卷，不再计算
+// TeslaCam / 音乐分区比例。
+func PlanLayout(sizeBytes int64, musicEnabled bool, _ int) (Layout, error) {
+	if musicEnabled {
+		return Layout{}, errors.New("SentryPod 单卷布局不支持音乐分区")
 	}
-	if !musicEnabled {
-		return Layout{TeslaCamBytes: usableMiB * bytesPerMiB}, nil
+	if sizeBytes < minimumImageSize {
+		return Layout{}, fmt.Errorf("TeslaCam 卷不能小于 %d 字节", minimumImageSize)
 	}
-	if teslaCamPercent < minimumTeslaCamPercentage || teslaCamPercent > maximumTeslaCamPercentage {
-		return Layout{}, fmt.Errorf("TeslaCam 分区比例必须在 %d%% 到 %d%% 之间", minimumTeslaCamPercentage, maximumTeslaCamPercentage)
-	}
-	teslaCamMiB := usableMiB * int64(teslaCamPercent) / 100
-	musicMiB := usableMiB - teslaCamMiB
-	layout := Layout{TeslaCamBytes: teslaCamMiB * bytesPerMiB, MusicBytes: musicMiB * bytesPerMiB}
-	if layout.TeslaCamBytes < minimumTeslaCamPartition {
-		return Layout{}, fmt.Errorf("TeslaCam 分区不能小于 %d 字节", minimumTeslaCamPartition)
-	}
-	if layout.MusicBytes < minimumMusicPartition {
-		return Layout{}, fmt.Errorf("音乐分区不能小于 %d 字节", minimumMusicPartition)
-	}
-	return layout, nil
+	return Layout{TeslaCamBytes: sizeBytes}, nil
 }
 
 func isWithinRoot(root, target string) bool {

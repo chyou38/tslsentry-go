@@ -85,7 +85,7 @@ func (s *Server) storageRebuildInfo(w http.ResponseWriter, r *http.Request) {
 	stable := findStablePath(dev)
 	tools := map[string]bool{}
 	var missing []string
-	for _, name := range []string{"wipefs", "parted", "mkfs.xfs", "/usr/sbin/xfs_io", "mkfs.exfat", "fsck.exfat", "/sbin/mount.exfat-fuse", "fallocate", "truncate", "blkid", "mkfs.vfat"} {
+	for _, name := range []string{"wipefs", "parted", "mkfs.xfs", "/usr/sbin/xfs_io", "mkfs.exfat", "fsck.exfat", "/sbin/mount.exfat-fuse", "fallocate", "truncate", "blkid"} {
 		if _, err := exec.LookPath(name); err == nil {
 			tools[filepath.Base(name)] = true
 		} else {
@@ -133,8 +133,6 @@ func (s *Server) storageRebuildStart(w http.ResponseWriter, r *http.Request) {
 		StablePath      string  `json:"stable_path"`
 		Serial          string  `json:"serial"`
 		ImageSizeG      float64 `json:"image_size_g"`
-		Music           bool    `json:"music"`
-		TeslaCamPercent int     `json:"teslacam_percent"`
 		Confirm         string  `json:"confirm"`
 		OTGDisconnected bool    `json:"otg_disconnected"`
 	}
@@ -184,26 +182,18 @@ func (s *Server) storageRebuildStart(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]any{"ok": false, "msg": "虚拟盘容量过大，数据盘要保留 5% 安全区（至少 8G）"})
 		return
 	}
-	if !body.Music && sizeBytes-sizeBytes*5/100 < int64(32)*1000*1000*1000 {
-		writeJSON(w, 400, map[string]any{"ok": false, "msg": "单分区虚拟盘至少 34G：卷尾保留 5% 后 TeslaCam 仍须 ≥32G"})
-		return
-	}
-	percent := body.TeslaCamPercent
-	if percent == 0 {
-		percent = 80
-	}
-	if _, err := imageinit.PlanLayout(sizeBytes, body.Music, percent); err != nil {
+	if _, err := imageinit.PlanLayout(sizeBytes, false, 0); err != nil {
 		writeJSON(w, 400, map[string]any{"ok": false, "msg": err.Error()})
 		return
 	}
 	job := storagejob.Job{
 		DevicePath: dev, StablePath: stable, Serial: serial,
-		ImageSizeBytes: sizeBytes, MusicEnabled: body.Music, TeslaCamPercent: percent,
-		DataRoot: "/mnt/tsf-storage", ImagePath: "/mnt/tsf-storage/images/teslacam.img",
+		ImageSizeBytes: sizeBytes,
+		DataRoot:       "/mnt/tsf-storage", ImagePath: "/mnt/tsf-storage/images/teslacam.img",
 		CachePath: "/mnt/tsf-storage/cache", LibPath: "/mnt/tsf-storage/exports",
 		ConfigPath: "/etc/tesla-sentry.conf", FstabPath: "/etc/fstab",
 		GadgetPath: "/sys/kernel/config/usb_gadget/sy910",
-		DataLabel:  "TSLDATA", ImageLabel: "TESLACAM", MusicLabel: "MUSIC",
+		DataLabel:  "TSLDATA", ImageLabel: "TESLACAM",
 	}
 	data, err := json.Marshal(job)
 	if err != nil {
@@ -230,7 +220,7 @@ func (s *Server) storageRebuildStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{
-		"ok": true, "msg": fmt.Sprintf("任务已启动：虚拟盘 %dG%s，不重启整机，哨兵服务暂停约 1-2 分钟", int(body.ImageSizeG), musicText(body.Music)),
+		"ok": true, "msg": fmt.Sprintf("任务已启动：裸 exFAT 虚拟盘 %dG，不重启整机，哨兵服务暂停约 1-2 分钟", int(body.ImageSizeG)),
 	})
 }
 
@@ -360,13 +350,6 @@ func findStablePath(dev string) string {
 		if filepath.Clean(target) == filepath.Clean(dev) {
 			return link
 		}
-	}
-	return ""
-}
-
-func musicText(v bool) string {
-	if v {
-		return " + 音乐分区"
 	}
 	return ""
 }
