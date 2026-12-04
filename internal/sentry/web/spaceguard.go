@@ -20,7 +20,7 @@ import (
 //  3. 只接受 XFS 采样：路径掉到别的挂载点（系统盘）时一律视为失败并 blocked，
 //     绝不用替代文件系统的余量做决策，也不按 0 触发动作。
 //
-// 清理只碰可再生缓存：缩略图、派生、资源、浏览池合成、台阶缓存。作品、快照、原始录像永不自动删除。
+// 清理只碰可再生缓存：缩略图、派生、资源、浏览池合成、台阶缓存。作品、导出与原始录像永不自动删除。
 // 车机写盘始终最高优先：这里没有任何触碰镜像、Gadget 或重启的动作。
 const (
 	spaceGuardInterval = time.Second
@@ -84,6 +84,16 @@ func outerSpace(path string) (free, total int64, err error) {
 	}
 	bs := int64(st.Bsize)
 	return int64(st.Bavail) * bs, int64(st.Blocks) * bs, nil
+}
+
+// isXFSMount 只判断路径当前是否落在 XFS 上；用于页面显示真实挂载状态，
+// 避免数据盘未挂载时把系统盘容量误报成“已挂载”。
+func isXFSMount(path string) bool {
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(path, &st); err != nil {
+		return false
+	}
+	return st.Type == xfsMagic
 }
 
 func (s *Server) spaceGuardOnce() {

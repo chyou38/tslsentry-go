@@ -1,6 +1,7 @@
 [Unit]
 Description=TSL哨兵云 台阶缓存清理（超期+容量上限）
 After=local-fs.target
+RequiresMountsFor=/mnt/tsf-storage
 
 [Service]
 Type=oneshot

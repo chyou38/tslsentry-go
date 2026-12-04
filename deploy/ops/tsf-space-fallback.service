@@ -1,5 +1,7 @@
 [Unit]
 Description=TSL哨兵云 外层空间兜底清理（与进程内护栏互为备份）
+After=local-fs.target
+RequiresMountsFor=/mnt/tsf-storage
 
 [Service]
 Type=oneshot

@@ -47,7 +47,7 @@ import (
 var assets embed.FS
 
 // Version 由 -ldflags 注入；开发构建显示 dev。
-var Version = "3.2.362"
+var Version = "3.2.363"
 
 // captiveProbe 是手机/电脑连上盒子热点后，系统用来判断"这个 WiFi 要不要登录"的探测路径。
 // iOS 的 CNA、Android 的 generate_204、Windows 的 connecttest 都会打这些地址；
@@ -1319,14 +1319,18 @@ func (s *Server) storageStatus(w http.ResponseWriter, r *http.Request) {
 	// 这里会被数据盘页 8 秒轮询一次：整盘一律用 statfs（毫秒级），
 	// 只有小的导出/缩略图目录才走目录统计，且带 60 秒缓存。
 	// 绝不能对 450G 镜像所在的数据盘做 filepath.Walk（会打断车机写盘）。
-	used, total := blockUsage(s.Cfg.CacheDir)
-	dataUsed, dataTotal := blockUsage(s.Cfg.DataDir)
+	storageReady := isXFSMount(s.Cfg.StorageMnt)
+	var used, total, dataUsed, dataTotal int64
+	if storageReady {
+		used, total = blockUsage(s.Cfg.CacheDir)
+		dataUsed, dataTotal = blockUsage(s.Cfg.DataDir)
+	}
 	derivedUsed, _ := cachedDirUsage(s.Cfg.DerivedDir)
 	thumbUsed, _ := cachedDirUsage(s.Cfg.ThumbDir)
 	writeJSON(w, 200, map[string]any{
-		"ok": true, "storage_ready": true, "storage_mount": s.Cfg.StorageMnt,
+		"ok": true, "storage_ready": storageReady, "storage_mount": s.Cfg.StorageMnt,
 		"data_root": s.Cfg.DataDir, "data_used": dataUsed, "data_total": dataTotal,
-		// 数据盘「实际占用」：扣掉虚拟U盘镜像本身，只算作品/快照/索引等真实数据。
+		// 数据盘「实际占用」：扣掉虚拟U盘镜像本身，只算作品/导出/索引等真实数据。
 		// 分区容量仍是 statfs 得到的 XFS 总量，镜像再大也不该把数据盘显示成 92%。
 		"data_file_used": max64(0, dataUsed-imgUsed), "data_img_used": imgUsed,
 		"data_area_total": max64(0, dataTotal-imgUsed),

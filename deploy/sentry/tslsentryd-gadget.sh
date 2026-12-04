@@ -3,7 +3,7 @@
 set -eu
 [ -f /etc/tesla-sentry.conf ] && . /etc/tesla-sentry.conf
 GADGET="${TSF_GADGET:-/sys/kernel/config/usb_gadget/sy910}"
-IMG="${TSF_IMG:-/mnt/tsf-storage/tsf-data/teslacam.img}"
+IMG="${TSF_IMG:-/mnt/tsf-storage/images/teslacam.img}"
 UDC="$(ls /sys/class/udc 2>/dev/null | head -1)"
 [ -n "$UDC" ] || { echo "no UDC"; exit 0; }
 # 等数据盘挂载与镜像就绪，最多 120s（开机时挂载晚于本单元）

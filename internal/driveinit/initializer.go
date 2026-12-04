@@ -251,15 +251,13 @@ func firstPartitionPath(devicePath string) string {
 func buildCommands(devicePath, partitionPath string, options Options) []Command {
 	directories := []string{
 		path.Join(options.MountPath, "images"),
-		path.Join(options.MountPath, "snapshots"),
 		path.Join(options.MountPath, "index"),
 		path.Join(options.MountPath, "state"),
 	}
 	return []Command{
 		{Name: "wipefs", Args: []string{"--all", devicePath}},
-		// SentryPod 的物理盘布局是 MBR 单分区；这里保留 MBR 结构，但使用
-		// XFS + reflink，因为哨兵快照依赖 reflink 才能在不复制整盘的前提下
-		// 给扫描/播放提供稳定只读视图。
+		// SentryPod 的物理盘布局是 MBR 单分区；这里保留 MBR 结构，使用
+		// XFS + reflink，便于后续扩展派生文件/作品缓存，不再依赖快照。
 		{Name: "parted", Args: []string{"--script", devicePath, "mklabel", "msdos"}},
 		{Name: "parted", Args: []string{"--script", "--align", "optimal", devicePath, "mkpart", "primary", "xfs", "1MiB", "100%"}},
 		{Name: "partprobe", Args: []string{devicePath}},

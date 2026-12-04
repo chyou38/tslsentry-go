@@ -284,7 +284,7 @@ func updateFstab(job storagejob.Job, partition string) error {
 		}
 		lines = append(lines, line)
 	}
-	lines = append(lines, fmt.Sprintf("UUID=%s %s xfs defaults,nofail 0 2", uuid, job.DataRoot))
+	lines = append(lines, fmt.Sprintf("UUID=%s %s xfs defaults,noatime,nosuid,nodev,nofail,x-systemd.device-timeout=10s 0 2", uuid, job.DataRoot))
 	if err := os.WriteFile(job.FstabPath+".tmp", []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
 		return fmt.Errorf("写入 fstab: %w", err)
 	}

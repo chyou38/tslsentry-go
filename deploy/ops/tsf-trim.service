@@ -1,6 +1,7 @@
 [Unit]
 Description=TSL哨兵云 虚拟盘空间回收（车机离线窗口 TRIM）
 After=local-fs.target
+RequiresMountsFor=/mnt/tsf-storage
 
 [Service]
 Type=oneshot
