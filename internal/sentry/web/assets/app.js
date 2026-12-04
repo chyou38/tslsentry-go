@@ -7708,3 +7708,12 @@ function cpSaveAddr() {
   if (!Object.keys(b).length) { toast('没有修改'); return; }
   cpSave(b);
 }
+
+/* 从 DashPlay 设置页深链到指定页签: /#carplay 或 /#network */
+function openPanelTab(which) {
+  document.getElementById('mask').classList.add('open');
+  document.getElementById('panel').classList.add('open');
+  stab(which);
+}
+if (location.hash === '#carplay') openPanelTab('carplay');
+else if (location.hash === '#network' || location.hash === '#net') openPanelTab('net');
