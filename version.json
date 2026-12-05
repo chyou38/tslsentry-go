@@ -2,14 +2,14 @@
   "app": "TSL哨兵云",
   "component": "tesla-sentry-go",
   "channel": "beta",
-  "version": "3.2.368",
+  "version": "3.2.369",
   "date": "2026-12-04",
   "binary_url": "https://raw.githubusercontent.com/chyou38/tslsentry-go/beta/bin/tslsentryd-arm64",
-  "sha256": "c923e4effe915055072e6396843ebe2189a211c5cd2896a6b6060f29ae91e29d",
+  "sha256": "3a3b72d4b77d006a0d6e4930f2e67cbdda9e19cfc7b84b0801c94e8e60bb5ba6",
   "size": 9568418,
   "notes": [
-    "设置页移除「风扇控制」整块：最高转速、调节方式、四档曲线、场景转速与刷新按钮全部删除。",
-    "SY910 板子没有可控风扇（只有 soc_thermal），原块永远显示“不可用”，留着只会误导；后端 fancontrol 保留，不影响温控逻辑。",
-    "设置页初始化不再请求 /api/fan，页面加载少一个无效请求。"
+    "数据盘识别同时支持 XFS 与 ext4：挂载到 /mnt/tsf-storage 的盘换成 ext4 后，派生档/缩略图仍落数据盘，不会退回 eMMC。",
+    "空间守卫、存储页挂载判断同步接受 ext4；非数据盘文件系统仍一律拒绝，避免误把系统盘当数据盘。",
+    "页面文案去掉写死的 XFS：存储页显示“数据盘”，重建页按实际 fstype 显示（xfs/ext4 都算正常）。"
   ]
 }

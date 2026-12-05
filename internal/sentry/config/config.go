@@ -402,10 +402,14 @@ func normalizeSettings(d Settings) Settings {
 	return d
 }
 
-const xfsSuperMagic = 0x58465342 // 'XFSB'
+const (
+	xfsSuperMagic  = 0x58465342 // 'XFSB'
+	ext4SuperMagic = 0xEF53     // ext2/3/4
+)
 
-// DataDiskActive 判断数据盘是否真的以 XFS 挂载在 DataDir 上。
-// 未挂载时 DataDir 只是 eMMC 根分区上的空目录，绝不能往里写派生文件。
+// DataDiskActive 判断数据盘是否真的挂载在 DataDir 上。
+// 支持 XFS 与 ext4（2026-12 起新盘默认 ext4）；未挂载时 DataDir 只是 eMMC
+// 根分区上的空目录，绝不能往里写派生文件。
 func (c Config) DataDiskActive() bool {
 	if c.DataDir == "" {
 		return false
@@ -414,7 +418,7 @@ func (c Config) DataDiskActive() bool {
 	if err := syscall.Statfs(c.DataDir, &st); err != nil {
 		return false
 	}
-	return st.Type == xfsSuperMagic
+	return st.Type == xfsSuperMagic || st.Type == ext4SuperMagic
 }
 
 // DerivedBase 是派生文件（清晰度转码档、缩略图）的落盘根：

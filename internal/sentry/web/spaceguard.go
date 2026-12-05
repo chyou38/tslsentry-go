@@ -17,7 +17,7 @@ import (
 //  1. 采样周期 5 分钟 → 1 秒。盘满到写速崩盘只要几十秒，分钟级根本来不及。
 //  2. 判定对象换成「整块外层 XFS 的剩余字节」，而不是「扣除镜像后的数据区比例」。
 //     旧口径下镜像涨进空洞、缓存涨到几十 G 时比例仍可能低于 90%，护栏因此从不触发。
-//  3. 只接受 XFS 采样：路径掉到别的挂载点（系统盘）时一律视为失败并 blocked，
+//  3. 只接受数据盘文件系统（XFS / ext4）采样：路径掉到别的挂载点（系统盘）时一律视为失败并 blocked，
 //     绝不用替代文件系统的余量做决策，也不按 0 触发动作。
 //
 // 清理只碰可再生缓存：缩略图、派生、资源、浏览池合成、台阶缓存。作品、导出与原始录像永不自动删除。
@@ -25,7 +25,8 @@ import (
 const (
 	spaceGuardInterval = time.Second
 
-	xfsMagic = 0x58465342 // 'XFSB'
+	xfsMagic  = 0x58465342 // 'XFSB'
+	ext4Magic = 0xEF53     // ext2/3/4
 
 	spaceReserveMinBytes = int64(8) << 30 // 预留线下限 8GiB
 	spaceReservePct      = int64(5)       // 预留线 = max(8GiB, 外层总量 5%)
@@ -73,27 +74,27 @@ func (s *Server) startSpaceGuard() {
 
 var errNotXFS = errors.New("数据区不在 XFS 上，拒绝用替代文件系统余量做决策")
 
-// outerSpace 返回外层 XFS 的空闲/总量；非 XFS 或读取失败返回 error。
+// outerSpace 返回外层数据盘的空闲/总量；XFS 与 ext4 都接受，其它文件系统或读取失败返回 error。
 func outerSpace(path string) (free, total int64, err error) {
 	var st syscall.Statfs_t
 	if statErr := syscall.Statfs(path, &st); statErr != nil {
 		return 0, 0, statErr
 	}
-	if st.Type != xfsMagic {
+	if st.Type != xfsMagic && st.Type != ext4Magic {
 		return 0, 0, errNotXFS
 	}
 	bs := int64(st.Bsize)
 	return int64(st.Bavail) * bs, int64(st.Blocks) * bs, nil
 }
 
-// isXFSMount 只判断路径当前是否落在 XFS 上；用于页面显示真实挂载状态，
+// isXFSMount 只判断路径当前是否落在数据盘文件系统（XFS 或 ext4）上；用于页面显示真实挂载状态，
 // 避免数据盘未挂载时把系统盘容量误报成“已挂载”。
 func isXFSMount(path string) bool {
 	var st syscall.Statfs_t
 	if err := syscall.Statfs(path, &st); err != nil {
 		return false
 	}
-	return st.Type == xfsMagic
+	return st.Type == xfsMagic || st.Type == ext4Magic
 }
 
 func (s *Server) spaceGuardOnce() {

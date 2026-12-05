@@ -3222,7 +3222,7 @@ function kickGroup(ix) {
   try { fetch('/api/kick', {method: 'POST', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({paths: paths, q: q, sid: playbackSid})}).catch(() => {}); } catch (e) {}
 }
-/* 数据盘占用: 单一 XFS 数据盘 + 派生/缩略图内部缓存; 无预缓冲/自动清理 */
+/* 数据盘占用: 单一数据盘(XFS/ext4) + 派生/缩略图内部缓存; 无预缓冲/自动清理 */
 async function pollDataDisk() {
   try {
     const r = await fetch('/api/storage/status', {cache: 'no-store'});
@@ -7047,7 +7047,7 @@ async function refreshStorage() {
           '<button class="storage-format" onclick="storageFormat(\'' + p.dev + '\')"' + (linked ? ' disabled' : '') + '>格式化</button>') + '</div>';
     }
   }
-  box.innerHTML = h || '<div class="hint">数据盘已初始化并挂载：' + escH(j.storage_mount || '/mnt/tsf-storage') + '（XFS）。存储重建请在下方「底层存储初始化」操作，无需另插盘。</div>';
+  box.innerHTML = h || '<div class="hint">数据盘已初始化并挂载：' + escH(j.storage_mount || '/mnt/tsf-storage') + '。存储重建请在下方「底层存储初始化」操作，无需另插盘。</div>';
   const sel = document.getElementById('alloc-device'), old = sel.value;
   sel.innerHTML = '';
   for (const d of j.disks || []) {
@@ -7222,7 +7222,7 @@ async function refreshRebuild() {
   const totalG = (cur.size_bytes || 0) / 1073741824;
   const maxG = Math.floor(((j.limits && j.limits.max_image_bytes) || 0) / 1073741824);
   info.innerHTML = '数据盘: <b>' + escH(cur.device || '?') + '</b> · ' + totalG.toFixed(1) + 'G · 序列号 <b>' + escH(cur.serial || '无') + '</b><br>' +
-    '当前文件系统: <b>' + escH(cur.fstype || '未挂载') + '</b>' + (cur.is_xfs ? ' <span class="storage-ok">XFS</span>' : ' <span class="storage-warn">不是 XFS</span>') +
+    '当前文件系统: <b>' + escH(cur.fstype || '未挂载') + '</b>' + (cur.is_xfs ? ' <span class="storage-ok">' + escH((cur.fstype || 'xfs').toUpperCase()) + '</span>' : ' <span class="storage-warn">不支持（需要 XFS 或 ext4）</span>') +
     '<br>OTG: ' + (j.host_connected ? '<span class="storage-warn">主机已连接，初始化时会先解绑再格式化</span>' : '<span class="storage-ok">已断开</span>');
   const maxEl = document.getElementById('rb-max');
   if (maxEl) maxEl.textContent = '最多 ' + maxG + 'G（保留 5% 安全区）';

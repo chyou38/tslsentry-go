@@ -253,7 +253,7 @@ func inspectRebuildDisk(dev, mount string) rebuildDisk {
 			disk.Mounted = true
 		}
 	}
-	disk.IsXFS = strings.EqualFold(disk.FSType, "xfs")
+	disk.IsXFS = strings.EqualFold(disk.FSType, "xfs") || strings.EqualFold(disk.FSType, "ext4")
 	disk.SystemDisk = strings.HasPrefix(dev, "/dev/mmcblk") || strings.Contains(dev, "boot")
 	return disk
 }
