@@ -5,15 +5,12 @@
   "version": "3.2.367",
   "date": "2026-12-04",
   "binary_url": "https://raw.githubusercontent.com/chyou38/tslsentry-go/beta/bin/tslsentryd-arm64",
-  "sha256": "87057946f5f0c6f0f5ff014e6204f0a669f47d01860ee470554fd394861dbfdf",
+  "sha256": "cb862649e53ffba87a569b009f5c58036ee4471e0e3de01cdda50b5885210dda",
   "size": 9568418,
   "notes": [
-    "新增风扇设置：设置页可开关风扇、限制最高转速，自动/手动四档温度曲线，以及空闲/单路/多路/导出/维护场景转速。",
-    "风扇控制改用内核 pwm-fan 的 hwmon pwm1（0-255）接口，按 hwmon 名称定位，重启后编号变化也能接管。",
-    "服务启动即接管 PWM，启动延迟 5 秒后按当前温度和场景输出，避免开机峰值叠加；硬件缺失时仅界面提示不可用，不影响车机写入。",
-    "CarPlay 证书申请组件随二进制发布：cp-cert-apply.py、cp-duckdns-get.py 与 acme.sh 的 dns_duckdns.sh 内嵌进 tslsentryd。",
-    "启动时和点“申请证书”前各自检一次，缺失或内容不同才补齐，已一致跳过；DashPlay 的 acme.sh 原文件先备份为 .tsl-bak。",
-    "/api/carplay/cert 新增 helper 字段，面板可判断证书申请链路是否完整，只更新主程序的盒子不会再出现“点了没反应”。",
-    "三个脚本均为通用实现，不含域名、令牌、IP 等任何隐私信息。"
+    "OTG 卡死自愈：车机写入时 dwc3 复位丢掉在途请求，UDC 会永久停在 addressed，车机侧表现为掉盘；现由主程序每 3 秒巡检，连续 15 秒不动就软重挂一次。",
+    "只在 addressed 卡死时动手；configured（车机正在读写）与 not attached（没插车机）绝不触碰，车机写盘始终第一优先。",
+    "重挂间隔至少 30 秒，失败自动退避；事件写 /run 下 gadget-watch.log，可在存储页看到累计自愈次数（gadget_recoveries）。",
+    "本次实测：01:37 复位后卡死 7 小时，软重挂后 1 秒内回到 configured。"
   ]
 }

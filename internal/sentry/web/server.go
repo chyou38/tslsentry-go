@@ -96,6 +96,9 @@ type Server struct {
 	admin  *deviceadmin.Manager
 	fan    *fancontrol.Manager
 
+	// 3.2.367：OTG 链路卡在 addressed 时软重挂自愈。
+	gadgetWatch *gadget.Watchdog
+
 	wsMu      sync.Mutex
 	wsClients map[*wsClient]bool
 
@@ -144,9 +147,23 @@ func New(cfg sentryconfig.Config, addr string) *Server {
 	s.startCompositePreheat()
 	s.startSentryPush()
 	s.startLogShip()
+	s.startGadgetWatch()
 	// 3.2.366：CarPlay 证书申请组件随二进制补齐，OTA 后不再依赖手工装脚本。
 	s.ensureCarplayHelpersAsync()
 	return s
+}
+
+func (s *Server) startGadgetWatch() {
+	w := &gadget.Watchdog{Dir: s.Cfg.RuntimeDir}
+	s.gadgetWatch = w
+	go w.Run()
+}
+
+func (s *Server) gadgetRecoveries() int {
+	if s.gadgetWatch == nil {
+		return 0
+	}
+	return s.gadgetWatch.Recoveries()
 }
 
 func (s *Server) imgSrc() *imgsrc.Source {
@@ -1356,7 +1373,8 @@ func (s *Server) storageStatus(w http.ResponseWriter, r *http.Request) {
 		"guard": s.spaceGuardSnapshot(),
 		"img":   s.Cfg.ImgPath, "img_size": imgSize, "img_used": imgUsed, "img_configured": imgSize > 0,
 		"gadget_serial": g.Serial, "volume_serial": "",
-		"archive": s.Cfg.DataDir, "source": "", "disks": []any{},
+		"gadget_recoveries": s.gadgetRecoveries(),
+		"archive":           s.Cfg.DataDir, "source": "", "disks": []any{},
 		"cache_used": used, "cache_total": total,
 	})
 }
