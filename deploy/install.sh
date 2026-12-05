@@ -527,7 +527,7 @@ install_radxa_archive_keyring
 configure_debian_apt_sources
 install_debian_dependencies \
     avahi-daemon ca-certificates curl exfat-fuse exfatprogs iproute2 iw \
-    dosfstools fonts-noto-cjk libass9 libnss-mdns network-manager parted pciutils rfkill tzdata udev util-linux xfsprogs
+    dosfstools fonts-noto-cjk libass9 libnss-mdns network-manager parted pciutils rfkill tzdata udev util-linux e2fsprogs
 
 if ! systemctl is-active --quiet teslabox.service 2>/dev/null && command -v ss >/dev/null 2>&1; then
     if ss -H -ltn 'sport = :80' 2>/dev/null | sed -n '1p' | read -r _; then

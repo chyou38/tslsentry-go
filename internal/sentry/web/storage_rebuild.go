@@ -85,7 +85,7 @@ func (s *Server) storageRebuildInfo(w http.ResponseWriter, r *http.Request) {
 	stable := findStablePath(dev)
 	tools := map[string]bool{}
 	var missing []string
-	for _, name := range []string{"wipefs", "parted", "mkfs.xfs", "/usr/sbin/xfs_io", "mkfs.exfat", "fsck.exfat", "/sbin/mount.exfat-fuse", "fallocate", "truncate", "blkid"} {
+	for _, name := range []string{"wipefs", "parted", "mkfs.ext4", "mkfs.exfat", "fsck.exfat", "/sbin/mount.exfat-fuse", "fallocate", "truncate", "blkid"} {
 		if _, err := exec.LookPath(name); err == nil {
 			tools[filepath.Base(name)] = true
 		} else {
@@ -401,13 +401,13 @@ func (s *Server) storageToolsInstall(w http.ResponseWriter, r *http.Request) {
 			writeToolsProgress(toolsProgress{Pct: 100, Stage: "失败", Done: true, Msg: "apt-get update: " + tail(string(out), 300)})
 			return
 		}
-		writeToolsProgress(toolsProgress{Pct: 35, Stage: "安装 xfsprogs / exfat-fuse", Running: true})
-		install := exec.Command("apt-get", "install", "-y", "xfsprogs", "exfat-fuse")
+		writeToolsProgress(toolsProgress{Pct: 35, Stage: "安装 e2fsprogs / exfat-fuse", Running: true})
+		install := exec.Command("apt-get", "install", "-y", "e2fsprogs", "exfat-fuse")
 		if out, err := install.CombinedOutput(); err != nil {
 			writeToolsProgress(toolsProgress{Pct: 100, Stage: "失败", Done: true, Msg: "apt-get install: " + tail(string(out), 400)})
 			return
 		}
-		writeToolsProgress(toolsProgress{Pct: 100, Stage: "完成", Done: true, OK: true, Msg: "xfsprogs / exfat-fuse 已安装"})
+		writeToolsProgress(toolsProgress{Pct: 100, Stage: "完成", Done: true, OK: true, Msg: "e2fsprogs / exfat-fuse 已安装"})
 	}()
 	writeJSON(w, 200, map[string]any{"ok": true, "msg": "已开始安装格式化工具"})
 }

@@ -185,8 +185,8 @@ func validateOptions(options Options) error {
 	if strings.TrimSpace(options.Label) == "" || strings.ContainsAny(options.Label, " /\\\t\r\n") {
 		return errors.New("label 必须是非空且不含空白或路径分隔符的文件系统标签")
 	}
-	if len(options.Label) > 12 {
-		return errors.New("label 不能超过 XFS 允许的 12 字节")
+	if len(options.Label) > 16 {
+		return errors.New("label 不能超过 ext4 允许的 16 字节")
 	}
 	if !path.IsAbs(options.MountPath) || path.Clean(options.MountPath) == "/" {
 		return errors.New("mount-path 必须是非根目录的绝对路径")
@@ -257,12 +257,12 @@ func buildCommands(devicePath, partitionPath string, options Options) []Command 
 	return []Command{
 		{Name: "wipefs", Args: []string{"--all", devicePath}},
 		// SentryPod 的物理盘布局是 MBR 单分区；这里保留 MBR 结构，使用
-		// XFS + reflink，便于后续扩展派生文件/作品缓存，不再依赖快照。
+		// ext4，便于后续扩展派生文件/作品缓存，不再依赖快照。
 		{Name: "parted", Args: []string{"--script", devicePath, "mklabel", "msdos"}},
-		{Name: "parted", Args: []string{"--script", "--align", "optimal", devicePath, "mkpart", "primary", "xfs", "1MiB", "100%"}},
+		{Name: "parted", Args: []string{"--script", "--align", "optimal", devicePath, "mkpart", "primary", "ext4", "1MiB", "100%"}},
 		{Name: "partprobe", Args: []string{devicePath}},
 		{Name: "udevadm", Args: []string{"settle"}},
-		{Name: "mkfs.xfs", Args: []string{"-f", "-m", "reflink=1", "-L", options.Label, partitionPath}},
+		{Name: "mkfs.ext4", Args: []string{"-F", "-L", options.Label, "-m", "0", partitionPath}},
 		{Name: "mkdir", Args: []string{"-p", options.MountPath}},
 		{Name: "mount", Args: []string{"-o", "noatime,nosuid,nodev", partitionPath, options.MountPath}},
 		{Name: "mkdir", Args: append([]string{"-p"}, directories...)},

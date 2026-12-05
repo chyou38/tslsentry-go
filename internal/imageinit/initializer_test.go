@@ -64,14 +64,14 @@ func TestRunDryRunPlansRawExFATVolume(t *testing.T) {
 	if len(runner.commands) != 0 {
 		t.Fatalf("dry-run executed %d commands", len(runner.commands))
 	}
-	want := Command{Name: "fallocate", Args: []string{"--length", "96000000000", "--", "/var/lib/teslabox/images/teslacam.img"}}
+	want := Command{Name: "truncate", Args: []string{"--size", "96000000000", "--", "/var/lib/teslabox/images/teslacam.img"}}
 	if !reflect.DeepEqual(result.Commands[0], want) {
 		t.Fatalf("first command = %#v, want %#v", result.Commands[0], want)
 	}
-	if got := result.Commands[3]; got.Name != "losetup" || !slices.Contains(got.Args, "--find") || slices.Contains(got.Args, "--partscan") {
+	if got := result.Commands[2]; got.Name != "losetup" || !slices.Contains(got.Args, "--find") || slices.Contains(got.Args, "--partscan") {
 		t.Fatalf("raw volume losetup = %#v, must not request partition scan", got)
 	}
-	if got := result.Commands[4]; got.Name != "mkfs.exfat" || !slices.Contains(got.Args, "<loop-device>") {
+	if got := result.Commands[3]; got.Name != "mkfs.exfat" || !slices.Contains(got.Args, "<loop-device>") {
 		t.Fatalf("mkfs command = %#v", got)
 	}
 	if result.Layout.TeslaCamBytes != 96_000_000_000 || result.Layout.MusicBytes != 0 {
@@ -181,8 +181,7 @@ func TestRunRejectsUnsafeEnvironment(t *testing.T) {
 		name   string
 		mutate func(*Environment)
 	}{
-		{name: "not xfs", mutate: func(e *Environment) { e.FileSystem = "ext4" }},
-		{name: "no reflink", mutate: func(e *Environment) { e.Reflink = false }},
+		{name: "unsupported fs", mutate: func(e *Environment) { e.FileSystem = "exfat" }},
 		{name: "image exists", mutate: func(e *Environment) { e.ImageExists = true }},
 		{name: "insufficient reserve", mutate: func(e *Environment) { e.TotalBytes = 100_000_000_000 }},
 		{name: "insufficient free", mutate: func(e *Environment) { e.FreeBytes = 1_000_000_000 }},
@@ -196,6 +195,19 @@ func TestRunRejectsUnsafeEnvironment(t *testing.T) {
 				t.Fatal("Run() error = nil, want validation error")
 			}
 		})
+	}
+}
+
+func TestRunAcceptsExt4WithoutReflink(t *testing.T) {
+	environment := validEnvironment()
+	environment.FileSystem = "ext4"
+	environment.Reflink = false
+	result, err := New(fakeInspector{environment: environment}, &fakeRunner{}).Run(t.Context(), validOptions())
+	if err != nil {
+		t.Fatalf("Run() error = %v, want ext4 to be accepted", err)
+	}
+	if result.WasExecuted {
+		t.Fatal("Run() WasExecuted = true, want false")
 	}
 }
 

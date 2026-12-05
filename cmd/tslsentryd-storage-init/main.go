@@ -1,7 +1,7 @@
 // tslsentryd-storage-init 是一次性底层存储重建进程。
 //
 // 它由 systemd 在重启后、tslsentryd 主服务之前执行：先停主服务和 Gadget，
-// 卸载旧盘，然后把数据盘重建为 MBR 单分区 + XFS(reflink=1)，再创建
+// 卸载旧盘，然后把数据盘重建为 MBR 单分区 + ext4，再创建
 // SentryPod 式 0 偏移裸 exFAT 虚拟盘（无 MBR、无分区表、无音乐分区）。Web 页面只负责写任务文件并
 // 触发重启，不在主服务进程里直接格式化正在使用的盘。
 package main
@@ -121,11 +121,11 @@ func run(ctx context.Context) error {
 	}
 
 	if missing := missingTools(); len(missing) > 0 {
-		return fmt.Errorf("缺少初始化工具: %s；请先安装 xfsprogs、exfatprogs、exfat-fuse", strings.Join(missing, ", "))
+		return fmt.Errorf("缺少初始化工具: %s；请先安装 e2fsprogs、exfatprogs、exfat-fuse", strings.Join(missing, ", "))
 	}
 
 	runner := system.NewOSRunner()
-	storagejob.WriteProgress(18, "重建数据盘 MBR 单分区 + XFS(reflink=1)", false, false, "")
+	storagejob.WriteProgress(18, "重建数据盘 MBR 单分区 + ext4", false, false, "")
 	driveInit := driveinit.New(driveinit.NewLSBLKInspector(runner), runner)
 	driveResult, err := driveInit.Run(ctx, driveinit.Options{
 		Device: job.StablePath, ConfirmSerial: job.Serial,
@@ -200,7 +200,7 @@ func unmountDataRoot(root string) error {
 }
 
 func missingTools() []string {
-	names := []string{"wipefs", "parted", "mkfs.xfs", "/usr/sbin/xfs_io", "mkfs.exfat", "fsck.exfat", "/sbin/mount.exfat-fuse", "fallocate", "truncate", "blkid"}
+	names := []string{"wipefs", "parted", "mkfs.ext4", "mkfs.exfat", "fsck.exfat", "/sbin/mount.exfat-fuse", "fallocate", "truncate", "blkid"}
 	var missing []string
 	for _, name := range names {
 		if _, err := exec.LookPath(name); err != nil {
@@ -284,7 +284,7 @@ func updateFstab(job storagejob.Job, partition string) error {
 		}
 		lines = append(lines, line)
 	}
-	lines = append(lines, fmt.Sprintf("UUID=%s %s xfs defaults,noatime,nosuid,nodev,nofail,x-systemd.device-timeout=10s 0 2", uuid, job.DataRoot))
+	lines = append(lines, fmt.Sprintf("UUID=%s %s ext4 defaults,noatime,nosuid,nodev,nofail,x-systemd.device-timeout=10s 0 2", uuid, job.DataRoot))
 	if err := os.WriteFile(job.FstabPath+".tmp", []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
 		return fmt.Errorf("写入 fstab: %w", err)
 	}

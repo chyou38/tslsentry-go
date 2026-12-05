@@ -7267,7 +7267,7 @@ async function storageRebuild() {
   const v = Math.floor(+document.getElementById('rb-size').value || 0);
   const maxG = Math.floor(((rebuildData.limits && rebuildData.limits.max_image_bytes) || 0) / 1073741824);
   if (v < 32 || v > maxG) { toast('❌ 虚拟盘容量需在 32 - ' + maxG + 'G 之间'); return; }
-  if (!confirm('第一遍确认：这会清空整块数据盘 ' + cur.device + '，重建 MBR + XFS，并创建新的 0 偏移裸 exFAT 虚拟盘。\n所有旧录像、缓存和作品都会丢失，不可恢复。\n不重启整机，但哨兵服务会暂停约 1-2 分钟。\n确定继续吗？')) return;
+  if (!confirm('第一遍确认：这会清空整块数据盘 ' + cur.device + '，重建 MBR 单分区 + ext4，并创建新的 0 偏移裸 exFAT 虚拟盘。\n所有旧录像、缓存和作品都会丢失，不可恢复。\n不重启整机，但哨兵服务会暂停约 1-2 分钟。\n确定继续吗？')) return;
   const c = prompt('第二遍确认：请输入数据盘序列号。\n序列号: ' + (cur.serial || ''));
   if (c === null) return;
   if (c !== (cur.serial || '')) { toast('序列号不一致，已取消'); return; }
@@ -7292,7 +7292,7 @@ async function storageRebuild() {
 }
 async function installRebuildTools() {
   const box = document.getElementById('rb-progress');
-  if (box) box.innerHTML = '⏳ 正在安装 xfsprogs / exfat-fuse...';
+  if (box) box.innerHTML = '⏳ 正在安装 e2fsprogs / exfat-fuse...';
   try {
     const j = await (await fetch('/api/storage/rebuild/tools/install', {method:'POST'})).json();
     if (!j.ok) { toast('❌ ' + (j.msg || '安装失败')); return; }

@@ -181,12 +181,12 @@ func TestIsWholeDiskStablePath(t *testing.T) {
 	}
 }
 
-func TestRunRejectsOversizedXFSLabel(t *testing.T) {
+func TestRunRejectsOversizedExt4Label(t *testing.T) {
 	options := validOptions()
-	options.Label = "TESLABOX_DATA"
+	options.Label = "TESLABOX_DATA_XYZ"
 	_, err := New(fakeInspector{device: validDevice()}, &fakeRunner{}).Run(context.Background(), options)
 	if err == nil {
-		t.Fatal("Run() error = nil, want XFS label length error")
+		t.Fatal("Run() error = nil, want ext4 label length error")
 	}
 }
 

@@ -74,7 +74,7 @@ type Inspector interface {
 	Inspect(ctx context.Context, options Options) (Environment, error)
 }
 
-// OSInspector 从 Linux 挂载表和 XFS 元数据核验 backing store。
+// OSInspector 从 Linux 挂载表核验 backing store。
 type OSInspector struct {
 	runner system.Runner
 }
@@ -84,7 +84,7 @@ func NewOSInspector(runner system.Runner) *OSInspector {
 	return &OSInspector{runner: runner}
 }
 
-// Inspect 确认镜像位于目标 XFS 挂载内且 reflink 已开启。
+// Inspect 确认镜像位于目标数据盘挂载内（XFS 或 ext4 均可）。
 func (i *OSInspector) Inspect(ctx context.Context, options Options) (Environment, error) {
 	resolvedRoot, err := filepath.EvalSymlinks(options.DataRoot)
 	if err != nil {
@@ -116,11 +116,9 @@ func (i *OSInspector) Inspect(ctx context.Context, options Options) (Environment
 	}
 	environment.FileSystem = fields[1]
 
-	xfsOutput, err := i.runner.Run(ctx, "/usr/sbin/xfs_spaceman", "-c", "info", resolvedRoot)
-	if err != nil {
-		return Environment{}, fmt.Errorf("读取 XFS 特性: %w", err)
-	}
-	environment.Reflink = strings.Contains(string(xfsOutput), "reflink=1")
+	// ext4 没有旧的快照共享概念；Reflink 字段仅为兼容旧调用方保留，
+	// 新盘一律为 ext4，不再以该字段作为前置条件。
+	environment.Reflink = false
 
 	statOutput, err := i.runner.Run(ctx, "stat", "--file-system", "--format=%S:%b:%a", resolvedRoot)
 	if err != nil {
@@ -268,9 +266,6 @@ func (i *Initializer) requiredFormattingTools(Options) (formattingTools, error) 
 	if _, err := i.findTool("fallocate", "util-linux"); err != nil {
 		return formattingTools{}, err
 	}
-	if _, err := i.findTool("xfs_io", "xfsprogs"); err != nil {
-		return formattingTools{}, err
-	}
 	exFAT, err := i.findTool("mkfs.exfat", "exfatprogs")
 	if err != nil {
 		return formattingTools{}, err
@@ -325,11 +320,8 @@ func validateOptions(options Options) error {
 }
 
 func validateEnvironment(environment Environment, imageSize int64) error {
-	if environment.FileSystem != "xfs" {
-		return fmt.Errorf("backing store 不是 XFS: %q", environment.FileSystem)
-	}
-	if !environment.Reflink {
-		return errors.New("backing store 未启用 XFS reflink")
+	if environment.FileSystem != "xfs" && environment.FileSystem != "ext4" {
+		return fmt.Errorf("backing store 不是 XFS 或 ext4: %q", environment.FileSystem)
 	}
 	if environment.ImageExists {
 		return fmt.Errorf("镜像已存在，拒绝覆盖: %s", environment.ImagePath)
@@ -364,12 +356,12 @@ func buildPlan(imagePath string, options Options, layout Layout) []Command {
 func imageCreationCommands(imagePath string, options Options) []Command {
 	writableBytes := effectiveWritableBytes(options)
 	return []Command{
-		// 稀疏镜像会把车机的顺序写入持续拆成新的 XFS extent；完整预分配可避免新盘从首次录像开始累积严重碎片。
-		{Name: "fallocate", Args: []string{"--length", strconv.FormatInt(writableBytes, 10), "--", imagePath}},
+		// 先 truncate 建出目标大小的镜像文件，再用 fallocate 全量预分配：
+		// 稀疏镜像会把车机的顺序写入持续拆成新的 extent；完整预分配可避免
+		// 新盘从首次录像开始累积严重碎片。禁止留稀疏文件。
 		// 裸 exFAT 卷直接铺满镜像；不再保留卷尾 MBR 分区或 TBRESERVE 文件。
 		{Name: "truncate", Args: []string{"--size", strconv.FormatInt(options.SizeBytes, 10), "--", imagePath}},
-		// reflink 快照存在时覆盖写仍会触发 COW；1 MiB 提示让 XFS 为这些写入预留连续空间，降低块层 IOPS 峰值。
-		{Name: "/usr/sbin/xfs_io", Args: []string{"-c", "cowextsize 1m", imagePath}},
+		{Name: "fallocate", Args: []string{"--length", strconv.FormatInt(writableBytes, 10), "--", imagePath}},
 	}
 }
 
