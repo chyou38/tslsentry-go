@@ -1159,3 +1159,12 @@ html[data-style="pixel"] .stylepick .sw i { border:1px solid var(--line); }
 .cphd a { color:var(--accent); text-decoration:none; font-size:12px; white-space:nowrap; }
 .cphd button { background:none; border:0; color:var(--muted); font-size:17px; line-height:1; cursor:pointer; padding:2px 4px; }
 #cpframe { border:0; width:100%; flex:1; min-height:0; background:#fff; }
+
+/* ===== SEI 仪表带 (技能包 tesla-hud.mjs 同款, 预览/截图/导出共用一套字段与样式) =====
+   设计基准 1920×84, 按容器宽度等比缩放 (小屏缩整个坐标系, 不把 CSS 像素宽当 1920 规格)。
+   有 SEI 遥测才出现 (与"无遥测整块不显示"的既有规则一致)。 */
+.tp-sei { display:none; width:100%; height:auto; aspect-ratio:1920/84; border-radius:12px;
+  background:transparent; image-rendering:auto; }
+.tpanel.show .tp-sei { display:block; }
+.tpanel.show .tp-hud { display:none; }
+#ovplay .tpanel .tp-sei { max-width:1920px; }

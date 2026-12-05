@@ -48,7 +48,7 @@ import (
 var assets embed.FS
 
 // Version 由 -ldflags 注入；开发构建显示 dev。
-var Version = "3.2.371"
+var Version = "3.2.372"
 
 // captiveProbe 是手机/电脑连上盒子热点后，系统用来判断"这个 WiFi 要不要登录"的探测路径。
 // iOS 的 CNA、Android 的 generate_204、Windows 的 connecttest 都会打这些地址；
@@ -199,7 +199,8 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 	}
 	// 登录页/PWA 需要未登录也能拿到静态品牌资源，否则浏览器控制台会报 manifest/sw/logo 401 或语法错误。
 	public := path == "/manifest.webmanifest" || path == "/icon-192.png" || path == "/icon-512.png" ||
-		path == "/favicon.ico" || path == "/sw.js" || path == "/api/brand/logo"
+		path == "/favicon.ico" || path == "/sw.js" || path == "/api/brand/logo" ||
+		strings.HasPrefix(path, "/sei-hud/") // 仪表模块/图标/字体, 无隐私, 免登录加载
 	if s.auth.on && !public && !s.authed(r) && !((path == "/api/app/poll" || path == "/api/app/ws") && s.appTokenOK(r)) &&
 		!(strings.HasPrefix(path, "/media/") && net.ParseIP(clientIP(r)).IsLoopback()) {
 		switch {
@@ -239,6 +240,8 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 		s.asset(w, r, "assets/app.css", "text/css; charset=utf-8")
 	case path == "/s.js":
 		s.js(w, r)
+	case strings.HasPrefix(path, "/sei-hud/"):
+		s.seiHudAsset(w, r, strings.TrimPrefix(path, "/sei-hud/"))
 	case path == "/sw.js":
 		s.sw(w, r)
 	case path == "/manifest.webmanifest":
@@ -575,6 +578,39 @@ func (s *Server) asset(w http.ResponseWriter, r *http.Request, name, ctype strin
 	w.Header().Set("Content-Type", ctype)
 	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
 	http.ServeContent(w, r, filepath.Base(name), time.Time{}, strings.NewReader(string(data)))
+}
+
+// seiHudAsset 服务 SEI 仪表模块与随附素材（tesla-hud.mjs / tesla-sei.mjs / live-assets/*）。
+// 前端播放器、截图和导出共用同一份模块，保证三处样式与字段一致。
+func (s *Server) seiHudAsset(w http.ResponseWriter, r *http.Request, name string) {
+	// 只允许固定白名单，避免 ../ 把路径带出资源目录
+	if !strings.HasPrefix(name, "live-assets/") && (name != "tesla-hud.mjs" && name != "tesla-sei.mjs") {
+		http.NotFound(w, r)
+		return
+	}
+	if strings.Contains(name, "..") {
+		http.NotFound(w, r)
+		return
+	}
+	ctype := "application/octet-stream"
+	switch {
+	case strings.HasSuffix(name, ".mjs"):
+		ctype = "application/javascript; charset=utf-8"
+	case strings.HasSuffix(name, ".png"):
+		ctype = "image/png"
+	case strings.HasSuffix(name, ".woff2"):
+		ctype = "font/woff2"
+	case strings.HasSuffix(name, ".txt"):
+		ctype = "text/plain; charset=utf-8"
+	}
+	data, err := assets.ReadFile("assets/sei-hud/" + name)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", ctype)
+	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+	http.ServeContent(w, r, filepath.Base(name), time.Time{}, bytes.NewReader(data))
 }
 
 func (s *Server) js(w http.ResponseWriter, r *http.Request) {

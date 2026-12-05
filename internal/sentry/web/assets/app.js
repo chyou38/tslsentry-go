@@ -1487,12 +1487,19 @@ function ovShot() {
   if (!vs.length) return;
   const n = vs.length, cols = n >= 5 ? 3 : (n >= 2 ? 2 : 1), rows = Math.ceil(n / cols);
   const W = 320, H = 240;
+  const totalW = W * cols;
+  /* 截图与预览同款: 画面上方先铺一条 SEI 仪表带 (1920×84 基准等比缩到截图宽度), 再贴视频网格 */
+  const hudH = Math.round(totalW * 84 / 1920);
+  const hudCv = document.createElement('canvas');
+  hudCv.width = 1920; hudCv.height = 84;
+  const hudOk = !!(SEI_HUD && seiHudPaint((vs[0] && vs[0].currentTime) || 0, hudCv));
   const cv = document.createElement('canvas');
-  cv.width = W * cols; cv.height = H * rows;
+  cv.width = totalW; cv.height = hudH + H * rows;
   const ctx = cv.getContext('2d');
+  if (hudOk) ctx.drawImage(hudCv, 0, 0, 1920, 84, 0, 0, totalW, hudH);
   vs.forEach((v, i) => {
     if (!v.videoWidth || !v.videoHeight) return;
-    const dx = (i % cols) * W, dy = Math.floor(i / cols) * H;
+    const dx = (i % cols) * W, dy = hudH + Math.floor(i / cols) * H;
     const vw = v.videoWidth, vh = v.videoHeight, boxAr = W / H, srcAr = vw / vh;
     let sw = vw, sh = vh, sx = 0, sy = 0;
     if (srcAr > boxAr) { sw = vh * boxAr; sx = (vw - sw) / 2; } else { sh = vw / boxAr; sy = (vh - sh) / 2; }
@@ -3633,7 +3640,7 @@ function loadTelemetry(url, meta) {
   /* 换段立即失效上一段遥测: 数值重置 + 灰显, 等新段数据回来再点亮。
      旧做法"先保留旧数据等新的"会在无 SEI 段残留上一分钟的车速/时间戳。 */
   if (url !== TEL_URL) {
-    TEL = null; TEL_URL = url;
+    TEL = null; TEL_URL = url; seiPrevT = -1;
     /* 换片段(尤其从有 SEI 的行车记录切到无 SEI 的哨兵告警): 面板立刻收起,
        等新片段真的有遥测再点亮; 旧做法留 stale 灰显会先露出一条全 "—" 的空框 */
     p.classList.remove('show', 'stale', 'plain');
@@ -3676,6 +3683,8 @@ function loadTelemetry(url, meta) {
     p.classList.remove('stale', 'plain');
     if (card) card.classList.remove('plain');
     renderHud(d.frames[0]);
+    /* 技能包仪表: 模块就绪后按当前播放位置画一帧 (预览与截图/导出共用同一份模块) */
+    seiHudReady().then(() => seiHudForce(seiNowTime()));
     const rows = document.getElementById('ic-rows');
     if (!rows) return;
     ['time', 'city', 'street', 'coord', 'camera'].forEach(k => {
@@ -3726,6 +3735,81 @@ function fmtTelDate(dt) {
   return dt.getFullYear() + '/' + z(dt.getMonth()+1) + '/' + z(dt.getDate()) + ' ' +
     z(dt.getHours()) + ':' + z(dt.getMinutes()) + ':' + z(dt.getSeconds());
 }
+/* ---------- SEI 仪表带 (技能包 tesla-hud.mjs, 预览/截图/导出共用同一套字段与样式) ---------- */
+const SEI_ASSET_BASE = '/sei-hud/live-assets/';
+const SEI_LAYOUT = { width: 1920, hudHeight: 84, previewCheap: true,
+  slots: [['front',0,84,1920,1244],['left_pillar',0,84,1920,1244],['right_pillar',0,84,1920,1244],
+          ['left_repeater',0,84,1920,1244],['back',0,84,1920,1244],['right_repeater',0,84,1920,1244]] };
+let SEI_HUD = null, SEI_HUD_REQ = null;
+const SEI_NOFRAMES = {};          /* 原生 video 播放不做背景采样, 传稳定空帧集 */
+function seiGearNum(g) { const m = { P: 0, D: 1, R: 2, N: 3 }; return (g in m) ? m[g] : null; }
+/* 后端 /api/telemetry 帧 → 技能包字段: [0]t [1]挡位字母 [2]km/h [3]油门% [4]方向盘° [5]刹车 [6]转向灯 [7]AP [8]lat [9]lon */
+function seiTelOfFrame(f) {
+  if (!f) return null;
+  const turn = f[6] | 0;
+  return { valid: true, gear: seiGearNum(f[1]), autopilot: f[7] | 0,
+    speed_mps: (Number(f[2]) || 0) / 3.6, steering_angle: Number(f[4]) || 0,
+    accelerator: Number(f[3]) || 0,
+    left: turn === 1, right: turn === 2, brake: !!f[5],
+    latitude_deg: Number.isFinite(+f[8]) ? +f[8] : null,
+    longitude_deg: Number.isFinite(+f[9]) ? +f[9] : null };
+}
+async function seiHudReady() {
+  if (SEI_HUD) return SEI_HUD;
+  if (SEI_HUD_REQ) return SEI_HUD_REQ;
+  SEI_HUD_REQ = (async () => {
+    try {
+      const mod = await import('/sei-hud/tesla-hud.mjs');
+      const h = new mod.HUD();
+      await h.init({ assetBase: SEI_ASSET_BASE });
+      SEI_HUD = h; return h;
+    } catch (e) { SEI_HUD_REQ = null; return null; }
+  })();
+  return SEI_HUD_REQ;
+}
+function seiFrameAt(t) {
+  const fr = TEL && TEL.frames;
+  if (!fr || !fr.length) return null;
+  let lo = 0, hi = fr.length - 1, ans = fr[0];
+  while (lo <= hi) { const mid = (lo + hi) >> 1; if (fr[mid][0] <= t) { ans = fr[mid]; lo = mid + 1; } else { hi = mid - 1; } }
+  return ans;
+}
+/* t = 片段内秒数; canvas 可指定(截图/导出画到自己的画布, 尺寸同 1920×84 基准) */
+function seiHudPaint(t, canvas) {
+  const cv = canvas || document.getElementById('tp-sei');
+  if (!SEI_HUD || !cv) return false;
+  const f = seiFrameAt(t);
+  const tel = seiTelOfFrame(f);
+  if (!tel) return false;
+  if (cv.width !== 1920 || cv.height !== 84) { cv.width = 1920; cv.height = 84; }
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  const wall = telT0 ? telT0.getTime() + t * 1000 : Date.now();
+  const md = TEL_META || {};
+  const ev = {};
+  const loc = locShort(md);
+  if (loc) ev.location = loc;
+  if (md.est_lat && md.est_lon) ev.coordinates = [+md.est_lat, +md.est_lon];
+  SEI_HUD.draw(ctx, SEI_LAYOUT, SEI_NOFRAMES, tel, wall, ev, t);
+  return true;
+}
+let seiPaintAt = 0;
+function seiNowTime() {
+  const vg = document.getElementById('vgrid');
+  const v = vg && vg.querySelector('video');
+  return v ? (v.currentTime || 0) : 0;
+}
+function seiHudForce(t) { seiPaintAt = 0; seiHudTick(t == null ? seiNowTime() : t); }
+/* 播放/拖动时补画, 约 11 次/秒节流 (转向灯闪烁靠 frameTime, 不必每帧) */
+function seiHudTick(t) {
+  if (!SEI_HUD) return;
+  const now = performance.now();
+  if (now - seiPaintAt < 90) return;
+  seiPaintAt = now;
+  seiHudPaint(t);
+}
+let seiPrevT = -1;
 function renderHud(f) {
   // f: 0=t 1=挡位 2=车速km/h 3=油门% 4=方向盘角度 5=刹车 6=转向灯 7=AP 8=lat 9=lon 10=heading 11=Ax 12=Ay 13=Az
   const q = id => document.getElementById(id);
@@ -3917,6 +4001,10 @@ function updateHud(t) {
     if (fr[mid][0] <= t) { ans = fr[mid]; lo = mid + 1; } else { hi = mid - 1; }
   }
   renderHud(ans);
+  /* SEI 仪表带跟随同一条帧: 拖动(时间跳>1s)强制重画, 正常播放按节流补画 */
+  const jump = seiPrevT < 0 || Math.abs(t - seiPrevT) > 1;
+  seiPrevT = t;
+  if (SEI_HUD) { if (jump) seiPaintAt = 0; seiHudTick(t); }
 }
 window.addEventListener('resize', () => { if (document.getElementById('player').classList.contains('open')) layoutPlayer(); });
 

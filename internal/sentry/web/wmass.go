@@ -229,31 +229,35 @@ func assWheel(cx, cy, box, ang float64) string {
 	return b.String()
 }
 
-// 刹车: 外圈 r10.2 + 内圈 r3.4 + 右上斜 tick (19.2,4.8→21.4,2.6)
-func assBrake(cx, cy, box float64) string {
-	u := box / 24
-	lw := 1.7 * u
+// 刹车: 卡片右 128 处, 44×40 白/红填充块 —— 圆角矩形 + 右上翘尖 (对齐 live-assets brake.png)
+func assBrake(cx, cy, h float64) string {
+	u := h / 40
 	var b strings.Builder
-	b.WriteString(assRing(cx, cy, 10.2*u, lw, 20))
-	b.WriteString(assRing(cx, cy, 3.4*u, lw, 12))
-	x1, y1 := svgPt(cx, cy, u, 19.2, 4.8)
-	x2, y2 := svgPt(cx, cy, u, 21.4, 2.6)
-	b.WriteString(assSeg(x1, y1, x2, y2, lw))
+	// 主体: 宽 34u 高 26u, 圆心略偏左下
+	b.WriteString(assRrect(cx-19*u, cy-10*u, 34*u, 26*u, 8*u, false))
+	// 右上斜尖: 底边贴主体顶边, 顶点探到图标右上角
+	b.WriteString(assPts([][2]float64{
+		{cx + 9*u, cy - 10*u}, {cx + 21.5*u, cy - 20*u}, {cx + 15*u, cy - 10*u},
+	}))
 	return b.String()
 }
 
-// 电门: 外圈 r10.2 + 踏板胶囊环 + 踏板横线 y14.2
-func assThr(cx, cy, box float64) string {
-	u := box / 24
-	lw := 1.7 * u
+// 电门: 卡片右 224 处, 28×56 踏板 —— 顶部横杆 + 圆角竖板 + 底部斜灰块 (对齐 pedal.png)
+func assThr(cx, cy, h float64) string {
+	u := h / 56
 	var b strings.Builder
-	b.WriteString(assRing(cx, cy, 10.2*u, lw, 20))
-	px, py := svgPt(cx, cy, u, 9.1, 6.2)
-	b.WriteString(assRrect(px, py, 5.8*u, 10.8*u, 2.0*u, false) + " " +
-		assRrect(px+lw, py+lw, 5.8*u-2*lw, 10.8*u-2*lw, math.Max(0.5, 2.0*u-lw), true))
-	x1, y1 := svgPt(cx, cy, u, 9.6, 14.2)
-	x2, y2 := svgPt(cx, cy, u, 14.4, 14.2)
-	b.WriteString(assSeg(x1, y1, x2, y2, lw))
+	// 顶部横杆
+	b.WriteString(assPts([][2]float64{
+		{cx - 3.4*u, cy - 28*u}, {cx + 3.4*u, cy - 28*u},
+		{cx + 3.4*u, cy - 21*u}, {cx - 3.4*u, cy - 21*u},
+	}))
+	// 踏板主体
+	b.WriteString(assRrect(cx-10*u, cy-22*u, 20*u, 36*u, 4.5*u, false))
+	// 底部斜块(鞋/地面)
+	b.WriteString(assPts([][2]float64{
+		{cx - 13*u, cy + 27*u}, {cx + 10*u, cy + 27*u},
+		{cx + 15*u, cy + 19*u}, {cx - 13*u, cy + 19*u},
+	}))
 	return b.String()
 }
 
@@ -268,132 +272,199 @@ func writeWMASS(path string, frames [][]any, t0 time.Time, loc string, dur float
 	if W < 320 || H < 240 || dur < 1 {
 		return fmt.Errorf("画面尺寸/时长不足")
 	}
-	// 播放器 CSS 像素是绝对值: 图标26/挡位23/车速25/标签11/列宽92 不随播放器宽度缩放,
-	// 烧录按画面宽度换算 (900px 宽播放器 ≈ 1:1), 保证手机全屏看与本地播放器观感一致
-	sc := float64(W) / 900.0
-	if sc < 0.72 {
-		sc = 0.72
-	}
+	// 与技能包 tesla-hud.mjs 同一套设计基准: 1920×84 仪表带,
+	// 中央 592×76 圆角 24 卡片, 车速居中, 左档位/方向盘/左转向灯, 右转向灯/刹车/电门,
+	// 卡片外左侧录像时间、右侧事件地点与坐标。字号/间距/图标全部按画面宽度等比缩放,
+	// 保证预览(canvas)、截图、设备端导出三处观感一致。
+	sc := float64(W) / 1920.0
 	ri := func(v float64) int { return int(v*sc + 0.5) }
-	pad, bh := ri(12), ri(70)
-	y1 := ri(23)        // 值区中心 (pad8 + 30/2)
-	labB := ri(64)      // 标签区底 (pad8 + 30 + 26)
-	y2 := labB - ri(7)  // 单行标签中心
-	y3 := labB - ri(20) // 车速第一行 km/h
-	fBig, fMid, fLab := ri(23), ri(13), ri(11)
-	if fLab < 8 {
-		fLab = 8
+	fsz := func(v float64) int {
+		r := ri(v)
+		if r < 8 {
+			r = 8
+		}
+		return r
 	}
-	if fBig < 13 {
-		fBig = 13
-	}
-	const white, muted, blue, red, amber = "&H00FFFFFF&", "&HBFB2A8&", "&HF67C2F&", "&H3A45FF&", "&H0B9EF5&"
+	bh := ri(84)
+	// 技能包坐标全部是 1920 基准, 矢量图/图标函数接受实际像素, 统一乘 sc
+	X := func(v float64) float64 { return v * sc }
+	const (
+		colWhite = "&H00F8F6F4&" // #f4f6f8
+		colBlue  = "&H00FF6600&" // #0066ff
+		colRed   = "&H004040FF&" // #ff4040
+		colGreen = "&H006EFF32&" // #32ff6e
+		colGrey  = "&H00B9B4B4&" // #b4b4b9
+		colMuted = "&H00B0A8A0&"
+	)
+	cx := 960.0
+	left, right := cx-296.0, cx+296.0 // 卡片左右边: 664 / 1256
 	var b strings.Builder
-	shape := func(a, bb float64, color, path string) {
-		b.WriteString(fmt.Sprintf("Dialogue: 1,%s,%s,WmV,,0,0,0,,{\\an7\\pos(0,0)\\p1\\bord0\\shad0\\1c%s}%s{\\p0}\n", assTS(a), assTS(bb), color, path))
+	// ASS 的 \1c 只吃 6 位 RGB, 8 位色(&HAABBGGRR&)里的 AA 会被丢弃, 半透明色必须拆到 \1a
+	shape := func(a, bb float64, color, pathdata string) {
+		rgb, alpha := color, "&H00&"
+		if len(color) == 11 && strings.HasPrefix(color, "&H") && strings.HasSuffix(color, "&") {
+			rgb = "&H" + color[4:10] + "&"
+			alpha = "&H" + color[2:4] + "&"
+		}
+		b.WriteString(fmt.Sprintf("Dialogue: 1,%s,%s,WmV,,0,0,0,,{\\an7\\pos(0,0)\\p1\\bord0\\shad0\\1c%s\\1a%s}%s{\\p0}\n", assTS(a), assTS(bb), rgb, alpha, pathdata))
 	}
-	txt := func(a, bb float64, an int, px, py, fs int, color, body string) {
-		b.WriteString(fmt.Sprintf("Dialogue: 2,%s,%s,Wm,,0,0,0,,{\\an%d\\pos(%d,%d)\\fs%d\\1c%s}%s\n", assTS(a), assTS(bb), an, px, py, fs, color, body))
+	// an: 1/2/3 底对齐, 4/5/6 中心, 7/8/9 顶对齐
+	txt := func(a, bb float64, an, px, py, fsep int, color, body string) {
+		b.WriteString(fmt.Sprintf("Dialogue: 2,%s,%s,Wm,,0,0,0,,{\\an%d\\pos(%d,%d)\\fs%d\\1c%s}%s\n", assTS(a), assTS(bb), an, px, py, fsep, color, body))
 	}
-	// 顶部半透明条 rgba(13,18,26,.15)
 	b.WriteString("[Script Info]\nScriptType: v4.00+\nPlayResX: " + strconv.Itoa(W) + "\nPlayResY: " + strconv.Itoa(H) + "\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n")
 	b.WriteString("[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n")
-	b.WriteString(fmt.Sprintf("Style: Wm,Noto Sans SC,%d,&H00FFFFFF,&H00FFFFFF,&H78000000,&H60000000,1,0,0,0,100,100,0,0,1,1,1,5,0,0,0,1\n", fLab))
-	b.WriteString(fmt.Sprintf("Style: WmV,Noto Sans SC,%d,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1\n\n", fLab))
+	b.WriteString(fmt.Sprintf("Style: Wm,Noto Sans SC,%d,&H00FFFFFF,&H00FFFFFF,&H78000000,&H60000000,1,0,0,0,100,100,0,0,1,1,1,5,0,0,0,1\n", fsz(16)))
+	b.WriteString(fmt.Sprintf("Style: WmV,Noto Sans SC,%d,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1\n\n", fsz(16)))
 	b.WriteString("[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
-	b.WriteString(fmt.Sprintf("Dialogue: 0,%s,%s,WmV,,0,0,0,,{\\an7\\pos(0,0)\\bord0\\shad0\\1c&H1A120D&\\alpha&HD9&\\p1}%s{\\p0}\n",
-		assTS(0), assTS(dur), assPts([][2]float64{{0, 0}, {float64(W), 0}, {float64(W), float64(bh)}, {0, float64(bh)}})))
-	gx, wx, sx, bx, tx := float64(W)*0.32, float64(W)*0.42, float64(W)*0.52, float64(W)*0.62, float64(W)*0.72
-	dateBlock := func(a, bb float64, tt time.Time) {
-		txt(a, bb, 4, pad, y1, fMid, white, assEsc(tt.Format("2006-01-02")))
-		body := assEsc(tt.Format("15:04:05"))
-		if loc != "" {
-			body += "{\\fs" + strconv.Itoa(fLab) + "\\c" + muted + "}  " + assEsc(loc)
+	// 整条压暗: ASS 不做模糊, 用半透明深色代替"采画面上方一条做磨砂底"
+	shape(0, dur, "&H99000000&", assPts([][2]float64{{0, 0}, {float64(W), 0}, {float64(W), float64(bh)}, {0, float64(bh)}}))
+	// 中央玻璃卡片: 深色半透明圆角矩形 (技能包 #0e151b 63%→49% 渐变 + 1px 淡边)
+	shape(0, dur, "&H801B150E&", assRrect(left*sc, 4*sc, 592*sc, 76*sc, 24*sc, false))
+
+	arrow := func(ax, ay, s float64, flip bool) string {
+		fx := func(v float64) float64 {
+			if flip {
+				return ax - v*s
+			}
+			return ax + v*s
 		}
-		txt(a, bb, 4, pad, y2, fMid, white, body)
+		return assPts([][2]float64{
+			{fx(-13), ay}, {fx(0), ay - 12*s}, {fx(0), ay - 5*s}, {fx(13), ay - 5*s},
+			{fx(13), ay + 5*s}, {fx(0), ay + 5*s}, {fx(0), ay + 12*s},
+		})
 	}
-	if len(frames) == 0 {
-		tt := t0
+
+	gearLab := map[string]string{"D": "档位-前进", "R": "档位-倒车", "N": "档位-空档", "P": "档位-驻车"}
+	apLab := map[int]string{1: "FSD", 2: "自动转向", 3: "自适应巡航"}
+	// 无遥测: 只保留录像时间 + 地点 (与技能包"缺失数据与有效零值不同"的原则一致)
+	dateLine := func(a, bb float64, tt time.Time) {
 		if tt.IsZero() {
 			tt = time.Now()
 		}
-		dateBlock(0, dur, tt)
+		txt(a, bb, 9, ri(left-40), ri(30), fsz(16), colWhite, "录像时间")
+		txt(a, bb, 9, ri(left-40), ri(56), fsz(16), colWhite, assEsc(tt.Format("2006-01-02 15:04:05")))
+	}
+	locLine := func(a, bb float64, latlon string) {
+		body := "事件地点  " + assEsc(loc)
+		if loc == "" {
+			body = "事件地点  未提供"
+		}
+		txt(a, bb, 7, ri(right+40), ri(30), fsz(16), colMuted, body)
+		txt(a, bb, 7, ri(right+40), ri(56), fsz(16), colMuted, latlon)
+	}
+	if len(frames) == 0 {
+		dateLine(0, dur, t0)
+		locLine(0, dur, "SEI 坐标  未提供")
 		return os.WriteFile(path, []byte(b.String()), 0o644)
 	}
-	gearLab := map[string]string{"D": "档位·前进", "R": "档位·倒车", "N": "档位·空挡", "P": "档位·驻车"}
-	apLab := map[int]string{1: "FSD", 2: "AP", 3: "TACC"}
 	for a := 0.0; a < dur; a += 1.0 {
 		bb := a + 1
 		if bb > dur {
 			bb = dur
 		}
 		f := wmFrameAt(frames, a+0.05)
-		tt := t0.Add(time.Duration(numAt(f, 0) * float64(time.Second)))
-		dateBlock(a, bb, tt)
-		gear := strAt(f, 1)
-		gc := muted
-		switch gear {
-		case "D":
-			gc = blue
-		case "R":
-			gc = red
-		case "N":
-			gc = amber
+		tt := t0
+		if !t0.IsZero() {
+			tt = t0.Add(time.Duration(numAt(f, 0) * float64(time.Second)))
 		}
-		txt(a, bb, 5, int(gx), y1, fBig, gc, "{\\b1}"+assEsc(gear))
+		dateLine(a, bb, tt)
+		// 坐标: SEI 帧自带经纬度有效时用 SEI, 否则退回事件坐标
+		lat, lon := numAt(f, 8), numAt(f, 9)
+		latlon := "SEI 坐标  未提供"
+		if lat != 0 || lon != 0 {
+			if math.Abs(lat) <= 90 && math.Abs(lon) <= 180 {
+				latlon = fmt.Sprintf("SEI 坐标  %.5f, %.5f", lat, lon)
+			}
+		}
+		locLine(a, bb, latlon)
+
+		// 左: 蓝色档位字母 + 档位说明
+		gear := strAt(f, 1)
+		gc := colBlue
+		switch gear {
+		case "R":
+			gc = colRed
+		case "N":
+			gc = "&H0000B9F5&"
+		case "P":
+			gc = colGrey
+		}
+		txt(a, bb, 5, ri(cx-224), ri(33), fsz(34), gc, "{\\b1}"+assEsc(gear))
 		lab := gearLab[gear]
 		if lab == "" {
-			lab = "档位·—"
+			lab = "档位-未知"
 		}
-		txt(a, bb, 5, int(gx), y2, fLab, muted, assEsc(lab))
+		txt(a, bb, 5, ri(cx-224), ri(70), fsz(13), colMuted, assEsc(lab))
+
+		// 方向盘: 按角度旋转, AP 启动时蓝色 (与预览同色规则)
 		apv := int(numAt(f, 7))
-		wcol := white
-		if apv != 0 {
-			wcol = blue
+		wcol := colWhite
+		if apv == 1 || apv == 2 {
+			wcol = colBlue
 		}
-		shape(a, bb, wcol, assWheel(wx, float64(y1), float64(ri(26)), numAt(f, 4)))
-		txt(a, bb, 5, int(wx), y2, fLab, muted, assEsc(fmt.Sprintf("方向盘 %.1f°", numAt(f, 4))))
+		shape(a, bb, wcol, assWheel(X(cx-128), X(32), 34*sc, numAt(f, 4)))
+		txt(a, bb, 5, ri(cx-128), ri(70), fsz(13), colMuted,
+			assEsc(fmt.Sprintf("方向盘 %+.1f°", numAt(f, 4))))
+
+		// 车速 (居中, 34px) + km/h (11px) + 驾驶状态标签
 		sp := strconv.Itoa(int(math.Max(0, math.Round(numAt(f, 2)))))
-		txt(a, bb, 5, int(sx), y1, ri(25), white, "{\\b1}"+sp)
-		txt(a, bb, 5, int(sx), y3, fLab, muted, "km/h")
+		txt(a, bb, 5, ri(cx), ri(33), fsz(34), colWhite, "{\\b1}"+sp)
+		txt(a, bb, 5, ri(cx), ri(54), fsz(11), colMuted, "km/h")
 		al := "手动"
 		if n := apLab[apv]; n != "" {
 			al = n
 		}
-		txt(a, bb, 5, int(sx), y2, fLab, muted, assEsc(al))
+		acol := colMuted
+		if apv >= 1 && apv <= 3 {
+			acol = colBlue
+		}
+		txt(a, bb, 5, ri(cx), ri(70), fsz(13), acol, assEsc(al))
+
+		// 右: 刹车圆盘 + 标签 (踩下变红)
 		brkOn := numAt(f, 5) != 0
-		bcol := white
+		bcol := colWhite
+		blab := colMuted
 		if brkOn {
-			bcol = red
+			bcol = colRed
+			blab = colRed
 		}
-		shape(a, bb, bcol, assBrake(bx, float64(y1), float64(ri(26))))
-		blab := muted
-		if brkOn {
-			blab = red
+		shape(a, bb, bcol, assBrake(X(cx+128), X(32), 40*sc))
+		txt(a, bb, 5, ri(cx+128), ri(70), fsz(13), blab, "刹车")
+
+		// 右: 电门踏板 (按百分比从底部填充蓝色)
+		pedal := math.Max(0, math.Min(100, numAt(f, 3)))
+		shape(a, bb, colWhite, assThr(X(cx+224), X(32), 56*sc))
+		if pedal > 0 {
+			// 踏板可视区约 y=15..44 (28 基准), 按百分比自下而上填充
+			ptop := X(32) + sc*(14.0-36.0*pedal/100.0)
+			shape(a, bb, colBlue, assPts([][2]float64{
+				{X(cx+224) - 9.5*sc, ptop}, {X(cx+224) + 9.5*sc, ptop},
+				{X(cx+224) + 9.5*sc, X(32) + 13.5*sc}, {X(cx+224) - 9.5*sc, X(32) + 13.5*sc},
+			}))
 		}
-		txt(a, bb, 5, int(bx), y2, fLab, blab, "刹车")
-		shape(a, bb, white, assThr(tx, float64(y1), float64(ri(26))))
-		txt(a, bb, 5, int(tx), y2, fLab, muted, assEsc(fmt.Sprintf("电门 %d%%", int(numAt(f, 3)+0.5))))
+		txt(a, bb, 5, ri(cx+224), ri(70), fsz(13), colMuted,
+			assEsc(fmt.Sprintf("电门 %.0f%%", pedal)))
 	}
-	// 转向灯三角: 0.4s 节拍闪烁 (与播放器同相位)
-	ts := float64(ri(10))
-	for a := 0.0; a < dur; a += 0.4 {
-		bb := a + 0.4
+	// 转向灯: 卡片内左右 59px 处. 成品视频里保持常亮(有转向即绿), 不做 0.4s 闪烁,
+	// 免得烧录后出现半亮/抽搐观感; 预览侧仍按技能包 frameTime 节拍闪烁.
+	for a := 0.0; a < dur; a += 1.0 {
+		bb := a + 1
 		if bb > dur {
 			bb = dur
 		}
 		f := wmFrameAt(frames, a+0.05)
 		turn := int(numAt(f, 6))
-		on := int(a/0.4)%2 == 0
-		lc, rc := "&H5F544A&", "&H5F544A&"
+		on := true
+		lc, rc := colGrey, colGrey
 		if turn == 1 && on {
-			lc = amber
+			lc = colGreen
 		}
 		if turn == 2 && on {
-			rc = amber
+			rc = colGreen
 		}
-		shape(a, bb, lc, assTri(sx-float64(ri(34)), float64(y1), ts, true))
-		shape(a, bb, rc, assTri(sx+float64(ri(34)), float64(y1), ts, false))
+		shape(a, bb, lc, arrow(X(cx-59), X(32), sc, false))
+		shape(a, bb, rc, arrow(X(cx+59), X(32), sc, true))
 	}
 	return os.WriteFile(path, []byte(b.String()), 0o644)
 }
