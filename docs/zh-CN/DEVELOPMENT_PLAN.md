@@ -90,7 +90,7 @@ ROCK 3A 使用外接 128GB U 盘作为 backing store，通过 OTG 向 Tesla 模�
 - [x] 启动、等待数据盘、准备 backing store、就绪、降级和故障状态模型
 - [x] 数据盘、backing store 和 Gadget 环境状态 API
 - [x] 独立、显式且防误操作的数据盘初始化工具
-- [x] 支持 reflink 的 backing store
+- [x] ext4 backing store（镜像全量预分配）
 - [x] 创建并格式化 TeslaCam 虚拟磁盘镜像
 - [x] configfs USB Mass Storage Gadget
 - [x] Gadget 绑定、解绑和重启恢复

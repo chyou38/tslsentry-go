@@ -18,7 +18,7 @@ func main() {
 	options := driveinit.Options{}
 	flag.StringVar(&options.Device, "device", "", "USB 整盘的 /dev/disk/by-id/usb-* 稳定路径")
 	flag.StringVar(&options.ConfirmSerial, "confirm-serial", "", "必须与目标整盘序列号完全一致")
-	flag.StringVar(&options.Label, "label", "TESLABOX", "XFS 文件系统标签")
+	flag.StringVar(&options.Label, "label", "TESLABOX", "ext4 文件系统标签")
 	flag.StringVar(&options.MountPath, "mount-path", "/var/lib/teslabox", "数据盘挂载目录")
 	flag.BoolVar(&options.Execute, "execute", false, "实际擦除、分区并格式化；默认仅预演")
 	flag.Parse()

@@ -46,10 +46,11 @@ ROCK 3A microSD/TF 卡 ── Debian 系统和 TeslaBox 程序
 
 ```text
 外接 128GB U 盘
-└── 支持 reflink 的 Linux 文件系统
+└── ext4 Linux 文件系统
     ├── images/
     │   └── teslacam.img
-    ├── snapshots/
+    ├── cache/
+    ├── exports/
     ├── index/
     └── state/
 ```

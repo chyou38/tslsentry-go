@@ -16,7 +16,7 @@ const operationTimeout = 10 * time.Minute
 
 func main() {
 	options := imageinit.Options{}
-	flag.StringVar(&options.DataRoot, "data-root", "/var/lib/teslabox", "已挂载的 XFS backing store")
+	flag.StringVar(&options.DataRoot, "data-root", "/var/lib/teslabox", "已挂载的 ext4 backing store")
 	flag.StringVar(&options.ImagePath, "image", "/var/lib/teslabox/images/teslacam.img", "SentryPod 式裸 exFAT 虚拟盘镜像")
 	flag.Int64Var(&options.SizeBytes, "size-bytes", 96_000_000_000, "车机看到并预分配的裸 exFAT 卷容量")
 	flag.Int64Var(&options.WritableBytes, "writable-bytes", 0, "兼容旧参数；裸 exFAT 卷必须等于 size-bytes，0 表示不单独指定")

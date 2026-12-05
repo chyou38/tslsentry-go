@@ -33,7 +33,7 @@ func TestGuardLevel(t *testing.T) {
 func TestOuterSpaceRejectsNonXFS(t *testing.T) {
 	dir := t.TempDir()
 	if _, _, err := outerSpace(dir); err == nil {
-		t.Skip("临时目录恰在 XFS 上，跳过非 XFS 断言")
+		t.Skip("临时目录恰在受支持的数据盘文件系统上，跳过拒绝断言")
 	}
 }
 

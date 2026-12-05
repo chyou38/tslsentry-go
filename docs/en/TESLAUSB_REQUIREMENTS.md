@@ -46,10 +46,11 @@ The existing TeslaCam partition is not passed through directly. Linux manages th
 
 ```text
 external 128 GB USB drive
-└── reflink-capable Linux filesystem
+└── ext4 Linux filesystem
     ├── images/
     │   └── teslacam.img
-    ├── snapshots/
+    ├── cache/
+    ├── exports/
     ├── index/
     └── state/
 ```

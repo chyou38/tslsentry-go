@@ -2,17 +2,14 @@
   "app": "TSL哨兵云",
   "component": "tesla-sentry-go",
   "channel": "beta",
-  "version": "3.2.370",
+  "version": "3.2.371",
   "date": "2026-12-05",
   "binary_url": "https://raw.githubusercontent.com/chyou38/tslsentry-go/beta/bin/tslsentryd-arm64",
-  "sha256": "abaa2fc83863607ba741f1529f346429f8f57f8ba888c216747a7c3bfa066f9c",
+  "sha256": "265ef336a1ec78f038c989ffcdbef55b78ac674e4df73d084a6a5c44a62eff05",
   "size": 9568418,
   "notes": [
-    "存储重建改为 ext4：数据盘格式化为 ext4（mkfs.ext4 -F -L TSLDATA -m 0），fstab 同步写 ext4；e2fsprogs 替代 xfsprogs。",
-    "虚拟盘镜像全量预分配：truncate 建盘后 fallocate 实占，删除 XFS reflink/cowextsize 前置校验，ext4 数据盘可直接重建。",
-    "重建确认弹窗与工具安装文案同步改为 ext4 表述。",
-    "数据盘识别同时支持 XFS 与 ext4：挂载到 /mnt/tsf-storage 的盘换成 ext4 后，派生档/缩略图仍落数据盘，不会退回 eMMC。",
-    "空间守卫、存储页挂载判断同步接受 ext4；非数据盘文件系统仍一律拒绝，避免误把系统盘当数据盘。",
-    "页面文案去掉写死的 XFS：存储页显示“数据盘”，重建页按实际 fstype 显示（xfs/ext4 都算正常）。"
+    "全站话术统一为 ext4：存储页文件系统提示、报错文案、命令行帮助不再出现 XFS 表述。",
+    "README 与安装/需求文档同步 ext4 架构：数据盘 ext4（TSLDATA）+ 镜像全量预分配，目录布局更新为 cache/exports/images/index/state。",
+    "历史文档（V0.1 实现记录）加注说明：XFS/reflink/快照链路仅作历史参考，现行架构以 README 为准。"
   ]
 }

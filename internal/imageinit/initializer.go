@@ -321,7 +321,7 @@ func validateOptions(options Options) error {
 
 func validateEnvironment(environment Environment, imageSize int64) error {
 	if environment.FileSystem != "xfs" && environment.FileSystem != "ext4" {
-		return fmt.Errorf("backing store 不是 XFS 或 ext4: %q", environment.FileSystem)
+		return fmt.Errorf("backing store 文件系统不受支持（需要 ext4）: %q", environment.FileSystem)
 	}
 	if environment.ImageExists {
 		return fmt.Errorf("镜像已存在，拒绝覆盖: %s", environment.ImagePath)

@@ -5,7 +5,7 @@
 - 前端：单页 Web（`internal/sentry/web/assets`），登录后访问设备 `:80`
 - 后端：`cmd/tslsentryd`（主服务）、`cmd/tslsentryd-storage-init`（数据盘/虚拟盘初始化，网页按钮触发，不重启整机）
 - 车机侧：USB Gadget 暴露 0 偏移裸 exFAT（卷标 `TESLACAM`）虚拟盘，无 MBR/分区表，车机照常写入 TeslaCam 目录
-- 数据盘：MBR 单分区 + XFS（`reflink=1`），镜像文件与索引、状态目录都在数据盘上
+- 数据盘：MBR 单分区 + ext4（卷标 `TSLDATA`），镜像文件全量预分配；索引、状态目录都在数据盘上
 
 ## 主要能力
 

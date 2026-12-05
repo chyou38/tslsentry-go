@@ -72,7 +72,7 @@ func (s *Server) startSpaceGuard() {
 	}()
 }
 
-var errNotXFS = errors.New("数据区不在 XFS 上，拒绝用替代文件系统余量做决策")
+var errNotXFS = errors.New("数据区不在 ext4 数据盘上，拒绝用替代文件系统余量做决策")
 
 // outerSpace 返回外层数据盘的空闲/总量；XFS 与 ext4 都接受，其它文件系统或读取失败返回 error。
 func outerSpace(path string) (free, total int64, err error) {
