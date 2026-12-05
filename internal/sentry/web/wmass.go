@@ -399,7 +399,7 @@ func writeWMASS(path string, frames [][]any, t0 time.Time, loc string, dur float
 
 		// 方向盘: 按角度旋转, AP 启动时蓝色 (与预览同色规则)
 		apv := int(numAt(f, 7))
-		wcol := colWhite
+		wcol := colBlue // 方向盘统一蓝色, 与预览同素材同色
 		if apv == 1 || apv == 2 {
 			wcol = colBlue
 		}

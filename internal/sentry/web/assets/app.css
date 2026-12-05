@@ -255,9 +255,9 @@ body.ovmode .ovplay { display:block; position:-webkit-sticky; position:sticky; t
 .ovqtop { flex:0 0 auto; font:inherit; font-size:10.5px; line-height:1; padding:3px 8px; border-radius:8px;
   cursor:pointer; color:#7ee0a8; background:#123a24; border:1px solid #2e6b45; font-variant-numeric:tabular-nums; }
 .ovqtop.hi { color:#9df2bd; font-weight:700; border-color:#3d8b5c; }
-.ovstage { position:relative; aspect-ratio:16/9; background:#000; border-radius:14px;
+.ovstage { position:relative; aspect-ratio:16/9; background:transparent; border-radius:14px;
   overflow:hidden; border:1px solid var(--line); }
-.ovstage video { display:block; width:100%; height:100%; object-fit:contain; background:#000; }
+.ovstage video { display:block; width:100%; height:100%; object-fit:contain; background:transparent; }
 /* 全屏: 整个播放器(画面+控制条)进全屏, 画面占满上方, 播放/进度/倍速/视角控制条留在底部 */
 .ovplay.fs-on { max-width:none; width:100%; height:100%; margin:0; padding:0; position:relative; display:block !important; background:#000; }
 .ovplay.fs-on .ovtop { display:none; }
@@ -291,8 +291,8 @@ body.ovfull .ovplay.fs-on .ovstage { max-width:none; margin:0; }
 .ovgrid { display:grid; grid-template-columns:repeat(3,1fr); grid-template-rows:repeat(2,1fr);
   gap:0; width:100%; height:100%; background:#000; position:relative; }
 .ovgrid.one { grid-template-columns:1fr; grid-template-rows:1fr; }
-.ovgrid .ovcell { position:relative; overflow:hidden; background:#000; }
-.ovgrid video { display:block; width:100%; height:100%; object-fit:cover; background:#000; }
+.ovgrid .ovcell { position:relative; overflow:hidden; background:transparent; }
+.ovgrid video { display:block; width:100%; height:100%; object-fit:cover; background:transparent; }
 .ovgrid .ovcam { position:absolute; left:4px; bottom:4px; font-size:9.5px; line-height:1; z-index:5;
   padding:3px 5px; border-radius:5px; background:#000000a8; color:#cfd8e3; }
 /* 事件触发的那一路: 机位标签直接标红(原生六路才参与, 合成单格是"合成", 不标) */
@@ -414,7 +414,7 @@ body.ovmode.allmode #filters { display:none; }
 #player .vwrap, #player .cambar, #player .pbar, #player .pwrap { display:none; }
 /* 行车遥测面板 (视频上方, Tesla App 样式, 不遮挡画面) */
 .tpanel { display:none; background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:14px 18px 10px; max-width:980px; width:100%; margin:0 auto; }
-.tpanel.show { display:block; }
+.tpanel.show { display:block; background:transparent; border-color:transparent; }  /* 仪表带透明化: 容器不再垫底色, 只留居中卡片 */
 /* 换段加载新遥测期间: 面板灰显、数值已重置, 不残留上一分钟的车速/时间 */
 .tpanel.stale { opacity:.45; }
 /* 二级播放页: 行车数据面板挂在六路标题下方, 与视频同宽居中 */
@@ -519,7 +519,7 @@ body.ovfull #tpanel .tp-place { display:none !important; }   /* 播放页只留�
 /* 全屏: 同一行浮在画面顶部, 不跟底部悬浮播放条抢位置 */
 .ovplay.fs-on .tpanel { position:absolute; left:0; right:0; top:0; z-index:9; width:auto; max-width:none;
   margin:0; padding:8px 16px 10px; border:0; border-radius:0;
-  background:linear-gradient(to bottom,#000000b8,#00000000); }
+  background:linear-gradient(to bottom,#000000b8,#00000000); }  /* 全屏保持原样, 不做透明化 */
 .ovplay.fs-on .tpanel .tp-lab, .ovplay.fs-on .tpanel .tp-lab2 i,
 .ovplay.fs-on .tpanel .tp-unit, .ovplay.fs-on .tpanel .tp-fold { color:#9aa4b0; }
 .ovplay.fs-on .tpanel .tp-spd, .ovplay.fs-on .tpanel .tp-lab2,

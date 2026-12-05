@@ -1493,7 +1493,7 @@ function ovShot() {
   const hudH = Math.round(totalW * 84 / 1920);
   const hudCv = document.createElement('canvas');
   hudCv.width = 1920; hudCv.height = 84;
-  const hudOk = !!(SEI_HUD && seiHudPaint((vs[0] && vs[0].currentTime) || 0, hudCv));
+  const hudOk = !!(SEI_HUD && seiHudPaint((vs[0] && vs[0].currentTime) || 0, hudCv, Object.assign({}, SEI_LAYOUT, { clearBg: false })));
   const cv = document.createElement('canvas');
   cv.width = totalW; cv.height = hudH + H * rows;
   const ctx = cv.getContext('2d');
@@ -3738,7 +3738,7 @@ function fmtTelDate(dt) {
 }
 /* ---------- SEI 仪表带 (技能包 tesla-hud.mjs, 预览/截图/导出共用同一套字段与样式) ---------- */
 const SEI_ASSET_BASE = '/sei-hud/live-assets/';
-const SEI_LAYOUT = { width: 1920, hudHeight: 84, previewCheap: true,
+const SEI_LAYOUT = { width: 1920, hudHeight: 84, previewCheap: true, clearBg: true,
   slots: [['front',0,84,1920,1244],['left_pillar',0,84,1920,1244],['right_pillar',0,84,1920,1244],
           ['left_repeater',0,84,1920,1244],['back',0,84,1920,1244],['right_repeater',0,84,1920,1244]] };
 let SEI_HUD = null, SEI_HUD_REQ = null;
@@ -3776,13 +3776,23 @@ function seiFrameAt(t) {
   return ans;
 }
 /* t = 片段内秒数; canvas 可指定(截图/导出画到自己的画布, 尺寸同 1920×84 基准) */
-function seiHudPaint(t, canvas) {
+function seiOuterInk() {
+  /* 透明带外侧文字跟底色反差: 全屏浮在画面上用白字, 其余浅色主题深字/深色主题白字 */
+  if (document.querySelector('.ovplay.fs-on')) return '#f2f5f7';
+  return document.documentElement.dataset.theme === 'light' ? '#4a5158' : '#f2f5f7';
+}
+function seiHudPaint(t, canvas, lay) {
   const cv = canvas || document.getElementById('tp-sei');
   if (!SEI_HUD || !cv) return false;
+  /* 窄屏换小设计基准: 卡片横向铺满、字更大, 不再把 1920 基准缩成小条 */
+  let dw = 1920;
+  if (!canvas) { const cw = cv.clientWidth || 0; if (cw && cw < 700) dw = 640; else if (cw && cw < 1100) dw = 980; }
+  const L = Object.assign({}, lay || SEI_LAYOUT, { width: dw, fill: !canvas && !document.querySelector('.ovplay.fs-on') });
+  L.outerInk = seiOuterInk();
   const f = seiFrameAt(t);
   const tel = seiTelOfFrame(f);
   if (!tel) return false;
-  if (cv.width !== 1920 || cv.height !== 84) { cv.width = 1920; cv.height = 84; }
+  if (cv.width !== dw || cv.height !== 84) { cv.width = dw; cv.height = 84; cv.style.aspectRatio = dw + ' / 84'; }
   const ctx = cv.getContext('2d');
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, cv.width, cv.height);
@@ -3792,7 +3802,7 @@ function seiHudPaint(t, canvas) {
   const loc = locShort(md);
   if (loc) ev.location = loc;
   if (md.est_lat && md.est_lon) ev.coordinates = [+md.est_lat, +md.est_lon];
-  SEI_HUD.draw(ctx, SEI_LAYOUT, SEI_NOFRAMES, tel, wall, ev, t);
+  SEI_HUD.draw(ctx, L, SEI_NOFRAMES, tel, wall, ev, t);
   return true;
 }
 let seiPaintAt = 0, seiPaintT = -1;
