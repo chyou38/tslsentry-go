@@ -5514,7 +5514,6 @@ function stab(which) {
   if (which === 'settings') {
     topstatUI();
     loadDriveLock();
-    loadFan();
     logShipLoad();
     dbgLoad();
     applyStyle(savedStyle());
@@ -7461,82 +7460,6 @@ async function saveVideoCodec(v) {
     toast(codec === 'hevc' ? '✅ 已切换 H.265（新合成/导出生效）' : '✅ 已切换 H.264');
     loadDriveLock();
   } catch (e) { toast('❌ 视频编码保存失败'); }
-}
-/* ---------- 风扇控制 (设置→风扇, 服务端 fancontrol) ---------- */
-function fanNum(id, lo, hi, def) {
-  const el = document.getElementById(id);
-  let v = parseInt(el && el.value, 10);
-  if (!isFinite(v)) v = def;
-  return Math.max(lo, Math.min(hi, v));
-}
-function fanModeUI() {
-  const mode = (document.getElementById('fan-mode') || {}).value || 'automatic';
-  const box = document.getElementById('fan-levels');
-  if (box) box.style.display = mode === 'manual' ? '' : 'none';
-}
-async function loadFan() {
-  try {
-    const j = await (await fetch('/api/fan', {cache: 'no-store'})).json();
-    const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
-    const chk = (id, v) => { const el = document.getElementById(id); if (el) el.checked = !!v; };
-    chk('fan-on', j.enabled !== false);
-    set('fan-max', j.maximum_percent == null ? 50 : j.maximum_percent);
-    const ms = document.getElementById('fan-mode');
-    if (ms) ms.value = j.temperature_mode === 'manual' ? 'manual' : 'automatic';
-    const lv = (j.temperature_levels || []).slice(0, 4);
-    const dt = [50, 60, 70, 78], dp = [35, 55, 80, 100];
-    for (let i = 0; i < 4; i++) {
-      const d = lv[i] || {temperature_c: dt[i], percent: dp[i]};
-      set('fan-t' + i, d.temperature_c);
-      set('fan-p' + i, d.percent);
-    }
-    const sc = j.scenarios || {};
-    set('fan-sc-idle', sc.idle == null ? 50 : sc.idle);
-    set('fan-sc-single', sc.single == null ? 60 : sc.single);
-    set('fan-sc-multi', sc.multi == null ? 85 : sc.multi);
-    set('fan-sc-export', sc.export == null ? 100 : sc.export);
-    set('fan-sc-maintenance', sc.maintenance == null ? 70 : sc.maintenance);
-    fanModeUI();
-    const st = document.getElementById('fan-state');
-    if (st) {
-      st.title = j.reason || '';
-      st.textContent = j.available === false ? '不可用' : ('运行中 · ' + (j.temperature_c || 0) + '℃ · 输出 ' + (j.output_percent || 0) + '%');
-    }
-    const live = document.getElementById('fan-live');
-    if (live) {
-      live.textContent = j.available === false
-        ? ('风扇不可用：' + (j.reason || '未检测到 pwmfan'))
-        : ('当前温度 ' + (j.temperature_c || 0) + '℃，场景 ' + (j.scenario || 'idle') + '（请求 ' + (j.scenario_request || 0) + '%），温度请求 ' + (j.temperature_request || 0) + '%，实际输出 ' + (j.output_percent || 0) + '% / 上限 ' + (j.maximum_percent || 0) + '%。');
-    }
-  } catch (e) {
-    const st = document.getElementById('fan-state');
-    if (st) st.textContent = '读取失败';
-  }
-}
-async function saveFan() {
-  const mode = (document.getElementById('fan-mode') || {}).value === 'manual' ? 'manual' : 'automatic';
-  const body = {
-    enabled: !!document.getElementById('fan-on').checked,
-    maximum_percent: fanNum('fan-max', 0, 100, 50),
-    temperature_mode: mode,
-    temperature_levels: [0, 1, 2, 3].map(i => ({
-      temperature_c: fanNum('fan-t' + i, 20, 100, [50, 60, 70, 78][i]),
-      percent: fanNum('fan-p' + i, 0, 100, [35, 55, 80, 100][i])
-    })),
-    scenarios: {
-      idle: fanNum('fan-sc-idle', 0, 100, 50),
-      single: fanNum('fan-sc-single', 0, 100, 60),
-      multi: fanNum('fan-sc-multi', 0, 100, 85),
-      export: fanNum('fan-sc-export', 0, 100, 100),
-      maintenance: fanNum('fan-sc-maintenance', 0, 100, 70)
-    }
-  };
-  try {
-    const j = await (await fetch('/api/fan', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)})).json();
-    if (!j || !j.ok) { toast('❌ ' + ((j && j.msg) || '风扇设置保存失败')); return; }
-    toast('✅ 风扇设置已保存');
-    loadFan();
-  } catch (e) { toast('❌ 风扇设置保存失败'); }
 }
 async function savePerfLimits() {
   const cores = [...document.querySelectorAll('.cpu-core:checked')].map(x => x.value);

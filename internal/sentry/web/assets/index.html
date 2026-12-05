@@ -593,42 +593,6 @@
     <div class="updbtns" style="margin-top:16px"><button class="mini logout" onclick="doLogout()">退出登录</button></div>
   </div>
   <div id="tab-opt" style="display:none">
-    <div class="stabsec sep">风扇控制</div>
-    <div class="storage-card">
-      <div class="storage-head">
-        <b style="font-size:13px">散热风扇</b>
-        <span id="fan-state" class="storage-meta">读取中…</span>
-        <div class="storage-actions"><button class="storage-btn" onclick="loadFan()">刷新</button></div>
-      </div>
-      <label class="dlk"><input id="fan-on" type="checkbox" onchange="saveFan()"><span>启用风扇控制（关闭即停转，不随网页空闲停转）</span></label>
-      <div class="dlk" style="flex-wrap:wrap;gap:12px">
-        <label>最高转速 <input id="fan-max" type="number" min="0" max="100" step="5" style="width:64px" onchange="saveFan()"> %</label>
-        <label>调节方式 <select id="fan-mode" class="storage-select" onchange="fanModeUI();saveFan()">
-          <option value="automatic">自动曲线</option>
-          <option value="manual">手动曲线</option>
-        </select></label>
-      </div>
-      <div class="hint">最高转速是全局上限。自动曲线按 SoC 温度 50/60/70/78℃ 对应 35/55/80/100%，再乘上限；手动曲线可自定义四档温度与转速。</div>
-      <div id="fan-levels" style="display:none">
-        <div class="dlk" style="flex-wrap:wrap;gap:10px">
-          <label>一档 <input id="fan-t0" type="number" min="20" max="100" style="width:56px" onchange="saveFan()">℃ / <input id="fan-p0" type="number" min="0" max="100" style="width:56px" onchange="saveFan()">%</label>
-          <label>二档 <input id="fan-t1" type="number" min="20" max="100" style="width:56px" onchange="saveFan()">℃ / <input id="fan-p1" type="number" min="0" max="100" style="width:56px" onchange="saveFan()">%</label>
-          <label>三档 <input id="fan-t2" type="number" min="20" max="100" style="width:56px" onchange="saveFan()">℃ / <input id="fan-p2" type="number" min="0" max="100" style="width:56px" onchange="saveFan()">%</label>
-          <label>四档 <input id="fan-t3" type="number" min="20" max="100" style="width:56px" onchange="saveFan()">℃ / <input id="fan-p3" type="number" min="0" max="100" style="width:56px" onchange="saveFan()">%</label>
-        </div>
-      </div>
-      <details style="margin-top:4px">
-        <summary class="hint" style="cursor:pointer">场景转速（占最高转速的比例）</summary>
-        <div class="dlk" style="flex-wrap:wrap;gap:10px">
-          <label>空闲 <input id="fan-sc-idle" type="number" min="0" max="100" style="width:56px" onchange="saveFan()">%</label>
-          <label>单路 <input id="fan-sc-single" type="number" min="0" max="100" style="width:56px" onchange="saveFan()">%</label>
-          <label>多路 <input id="fan-sc-multi" type="number" min="0" max="100" style="width:56px" onchange="saveFan()">%</label>
-          <label>导出 <input id="fan-sc-export" type="number" min="0" max="100" style="width:56px" onchange="saveFan()">%</label>
-          <label>维护 <input id="fan-sc-maintenance" type="number" min="0" max="100" style="width:56px" onchange="saveFan()">%</label>
-        </div>
-      </details>
-      <div class="hint" id="fan-live">—</div>
-    </div>
     <div class="stabsec sep">性能开关 · 视频编码</div>
     <div class="dlk" style="flex-wrap:wrap;gap:14px">
       <span>视频编码：</span>

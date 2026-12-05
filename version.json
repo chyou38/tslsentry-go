@@ -2,15 +2,14 @@
   "app": "TSL哨兵云",
   "component": "tesla-sentry-go",
   "channel": "beta",
-  "version": "3.2.367",
+  "version": "3.2.368",
   "date": "2026-12-04",
   "binary_url": "https://raw.githubusercontent.com/chyou38/tslsentry-go/beta/bin/tslsentryd-arm64",
-  "sha256": "cb862649e53ffba87a569b009f5c58036ee4471e0e3de01cdda50b5885210dda",
+  "sha256": "c923e4effe915055072e6396843ebe2189a211c5cd2896a6b6060f29ae91e29d",
   "size": 9568418,
   "notes": [
-    "OTG 卡死自愈：车机写入时 dwc3 复位丢掉在途请求，UDC 会永久停在 addressed，车机侧表现为掉盘；现由主程序每 3 秒巡检，连续 15 秒不动就软重挂一次。",
-    "只在 addressed 卡死时动手；configured（车机正在读写）与 not attached（没插车机）绝不触碰，车机写盘始终第一优先。",
-    "重挂间隔至少 30 秒，失败自动退避；事件写 /run 下 gadget-watch.log，可在存储页看到累计自愈次数（gadget_recoveries）。",
-    "本次实测：01:37 复位后卡死 7 小时，软重挂后 1 秒内回到 configured。"
+    "设置页移除「风扇控制」整块：最高转速、调节方式、四档曲线、场景转速与刷新按钮全部删除。",
+    "SY910 板子没有可控风扇（只有 soc_thermal），原块永远显示“不可用”，留着只会误导；后端 fancontrol 保留，不影响温控逻辑。",
+    "设置页初始化不再请求 /api/fan，页面加载少一个无效请求。"
   ]
 }
