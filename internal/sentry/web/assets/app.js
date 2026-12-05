@@ -2308,6 +2308,7 @@ function ovRot() {
   const b = document.getElementById('ovrot');
   if (b) b.textContent = land ? '竖屏' : '横屏';
   if (land) { try { window.scrollTo(0, 0); } catch (e) {} }
+  seiHudForce();
 }
 /* 全屏退出解锁方向; 横屏锁不支持时(如 iOS)竖屏全屏旋转播放器模拟横屏; 控制条始终留在底部 */
 let ovFsHideTimer = null;
@@ -2320,9 +2321,11 @@ function ovFsChange() {
     pl.classList.remove('rot-land');
     const rb = document.getElementById('ovrot'); if (rb) rb.textContent = '横屏';
     if (ovFsHideTimer) { clearTimeout(ovFsHideTimer); ovFsHideTimer = null; }
+    seiHudForce();
     return;
   }
   if (pl) pl.classList.add('fs-on');
+  seiHudForce();
   ovFsShowBar();
   setTimeout(() => {
     const portrait = window.innerHeight > window.innerWidth;
@@ -3776,9 +3779,14 @@ function seiFrameAt(t) {
   return ans;
 }
 /* t = 片段内秒数; canvas 可指定(截图/导出画到自己的画布, 尺寸同 1920×84 基准) */
+function seiFsOn() {
+  /* 全屏/横屏旋转都算全屏态: 仪表必须用 1920 基准居中卡片, 不走主页面拉伸 */
+  return !!(document.fullscreenElement || document.webkitFullscreenElement ||
+    document.querySelector('.ovplay.fs-on') || document.querySelector('.ovplay.rot-land'));
+}
 function seiOuterInk() {
   /* 透明带外侧文字跟底色反差: 全屏浮在画面上用白字, 其余浅色主题深字/深色主题白字 */
-  if (document.querySelector('.ovplay.fs-on')) return '#f2f5f7';
+  if (seiFsOn()) return '#f2f5f7';
   return document.documentElement.dataset.theme === 'light' ? '#4a5158' : '#f2f5f7';
 }
 function seiHudPaint(t, canvas, lay) {
@@ -3786,8 +3794,9 @@ function seiHudPaint(t, canvas, lay) {
   if (!SEI_HUD || !cv) return false;
   /* 窄屏换小设计基准: 卡片横向铺满、字更大, 不再把 1920 基准缩成小条 */
   let dw = 1920;
-  if (!canvas) { const cw = cv.clientWidth || 0; if (cw && cw < 700) dw = 640; else if (cw && cw < 1100) dw = 980; }
-  const L = Object.assign({}, lay || SEI_LAYOUT, { width: dw, fill: !canvas && !document.querySelector('.ovplay.fs-on') });
+  const fsOn = seiFsOn();
+  if (!canvas && !fsOn) { const cw = cv.clientWidth || 0; if (cw && cw < 700) dw = 640; else if (cw && cw < 1100) dw = 980; }
+  const L = Object.assign({}, lay || SEI_LAYOUT, { width: dw, fill: !canvas && !fsOn });
   L.outerInk = seiOuterInk();
   const f = seiFrameAt(t);
   const tel = seiTelOfFrame(f);

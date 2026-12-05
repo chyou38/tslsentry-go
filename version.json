@@ -2,10 +2,10 @@
   "app": "TSL哨兵云",
   "component": "tesla-sentry-go",
   "channel": "beta",
-  "version": "3.2.378",
+  "version": "3.2.379",
   "date": "2026-12-05",
   "binary_url": "https://raw.githubusercontent.com/chyou38/tslsentry-go/beta/bin/tslsentryd-arm64",
-  "sha256": "831a1f954eaff409caedcf7e0852ffdbb898f8ba3c3685a2ce0c24d6a7353b28",
+  "sha256": "2ba6a938aeafdf9fb20c2460ebb381aa496680f10dc97093c20a1211f4d6b33e",
   "size": 9633954,
-  "notes": "主页面仪表卡横向填满容器(fill拉伸); 全屏恢复原样仅修方向盘; 方向盘蓝色素材"
+  "notes": "全屏/横屏旋转强制1920基准居中卡片不拉伸, 修复手机端全屏仪表变宽裁字; 主页面保持填满"
 }
