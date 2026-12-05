@@ -1486,7 +1486,8 @@ function ovShot() {
   const vs = ovVids();
   if (!vs.length) return;
   const n = vs.length, cols = n >= 5 ? 3 : (n >= 2 ? 2 : 1), rows = Math.ceil(n / cols);
-  const W = 320, H = 240;
+  /* 每格 640×480: 六路 3 列时图宽 1920, 仪表带正好按 1920×84 原尺寸贴, 字不会糊; 单路 640 宽 → 带高 28 */
+  const W = 640, H = 480;
   const totalW = W * cols;
   /* 截图与预览同款: 画面上方先铺一条 SEI 仪表带 (1920×84 基准等比缩到截图宽度), 再贴视频网格 */
   const hudH = Math.round(totalW * 84 / 1920);
@@ -3794,19 +3795,23 @@ function seiHudPaint(t, canvas) {
   SEI_HUD.draw(ctx, SEI_LAYOUT, SEI_NOFRAMES, tel, wall, ev, t);
   return true;
 }
-let seiPaintAt = 0;
+let seiPaintAt = 0, seiPaintT = -1;
 function seiNowTime() {
+  /* 二级页视频在 #vgrid, 哨兵总览全屏在 #ovgrid —— 两处都要取到, 否则总览全屏仪表停在 0 秒 */
   const vg = document.getElementById('vgrid');
-  const v = vg && vg.querySelector('video');
+  let v = vg && vg.querySelector('video');
+  if (!v) { const og = document.getElementById('ovgrid'); v = og && og.querySelector('video'); }
   return v ? (v.currentTime || 0) : 0;
 }
-function seiHudForce(t) { seiPaintAt = 0; seiHudTick(t == null ? seiNowTime() : t); }
+function seiHudForce(t) { seiPaintAt = 0; seiPaintT = -1; seiHudTick(t == null ? seiNowTime() : t); }
 /* 播放/拖动时补画, 约 11 次/秒节流 (转向灯闪烁靠 frameTime, 不必每帧) */
 function seiHudTick(t) {
   if (!SEI_HUD) return;
   const now = performance.now();
-  if (now - seiPaintAt < 90) return;
-  seiPaintAt = now;
+  const moved = Math.abs((t || 0) - seiPaintT) > 0.5;
+  /* 播放中 90ms 节流; 拖动/跳段(时间变化>0.5s)立即重画, 否则暂停状态下拖动会被节流吞掉 */
+  if (!moved && now - seiPaintAt < 90) return;
+  seiPaintAt = now; seiPaintT = t || 0;
   seiHudPaint(t);
 }
 let seiPrevT = -1;

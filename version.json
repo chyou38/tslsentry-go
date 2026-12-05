@@ -2,15 +2,12 @@
   "app": "TSL哨兵云",
   "component": "tesla-sentry-go",
   "channel": "beta",
-  "version": "3.2.372",
+  "version": "3.2.374",
   "date": "2026-12-05",
   "binary_url": "https://raw.githubusercontent.com/chyou38/tslsentry-go/beta/bin/tslsentryd-arm64",
-  "sha256": "3c22124ad5a23ad1a27f3ecb8a25181020ea2db4a672f715c03eeea74845873a",
+  "sha256": "7b78a1a730b082c22617a20f1e6aa016634f26e0189cb0f9d84a8d4244dcef9d",
   "size": 9633954,
   "notes": [
-    "接入 tesla-sei-hud 技能包同款 SEI 仪表带：预览用 canvas 绘制 1920×84 设计基准的档位/车速/方向盘/转向灯/刹车/电门/日期地点。",
-    "播放与拖动进度时仪表按 SEI 帧时间轴联动（二分查帧 + 90ms 节流，跳变 >1s 强制重画）。",
-    "截图与设备端导出复用同一套字段与布局：截图合成到视频网格上方，导出改用同基准 ASS 矢量图标（刹车块/踏板/方向盘/转向灯）。",
-    "ASS 半透明色修正为 \\1c 与 \\1a 分离，转向灯在成品中常亮避免烧录半亮；无 SEI 的片段仍整块不显示仪表。"
+    "截图从每格 320×240 提到 640×480: 六路截图宽 1920, SEI 仪表带按原尺寸 1920×84 贴, 字号不再被压扁"
   ]
 }
